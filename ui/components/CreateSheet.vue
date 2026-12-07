@@ -71,6 +71,8 @@
           </select></label>
         <small id="opencode-note" role="status" :hidden="agent !== 'opencode' || nativeEntries.length > 0">{{ openCodeNote }}</small>
         <label id="permission" :hidden="!required"><input type="checkbox" name="Dangerous" v-model="fields.Dangerous"> Skip permissions for this session</label>
+        <!-- The sheet is modal and covers the app notice, so it shows its own. -->
+        <p id="upload-progress" role="status" :hidden="!uploading">{{ uploading ? `Uploading ${remaining[0]?.name ?? "files"}…` : "" }}</p>
         <div id="upload-recovery" :hidden="!paused">
           <p id="upload-error" role="alert">{{ uploadError }}</p>
           <p id="upload-remaining">{{ paused ? `Still to attach: ${remaining.map(file => file.name).join(", ")}` : "" }}</p>

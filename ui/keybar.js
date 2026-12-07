@@ -155,6 +155,7 @@ export function installKeybar(terminal, getAgent, attachmentOptions) {
   return {
     pickFiles: files ? () => files.pick() : undefined,
     keyboardDismissed() { keyboard?.dismissed(); },
+    focusHidden() { if (keyboard) keyboard.focusHidden(); else terminal.focus(); },
     hide(hidden) { stop(); if (hidden) { pad?.close(); keyboard?.cancel(); modifiers?.reset(); snippets?.hide(); files?.reset(); } bar.hidden = hidden; },
     dispose() { stop(); pad?.close(); keyboard?.cancel(); keyboard?.dispose(); modifiers?.dispose(); snippets?.dispose(); files?.dispose(); listeners.abort(); keybarApp.unmount(); },
   };

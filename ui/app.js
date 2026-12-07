@@ -182,6 +182,9 @@ const panes = new Map();
 // refresh or a sidebar visit. Only the explicit Attach button clears this.
 const manualAttach = new Set();
 const manualDetach = new Set(); // The Detach command only: leaving the session forgets it.
+// Delete stops tmux before it replies, so the pane's reconnect fails with "not live".
+// That failure is expected and must not raise an alert that blocks leaving the screen.
+let deletingSession = null;
 let listSignature, listRevision = 0;
 let projectEmoji = Object.create(null);
 
@@ -1115,6 +1118,8 @@ function openPane({ justLaunched = false } = {}) {
   let streamGeneration = 0;
   reconnected.onmessage = generation => { streamGeneration = generation; };
   const id = store.selected;
+  // The phones raise the software keyboard on entry only for a session waiting for input.
+  const waiting = phoneClient && store.snapshot.views[id]?.state === "needs-input";
   manualAttach.delete(id);
   const surface = document.createElement("div");
   surface.className = "terminal-surface";
@@ -1138,7 +1143,8 @@ function openPane({ justLaunched = false } = {}) {
     .catch(error => {
       if (store.pane?.instance !== instance) return;
       store.paneError = String(error);
-      if (phoneClient) showAlert(String(error)); // The screen closes next; keep the reason.
+      const deleted = deletingSession === id || !store.snapshot.sessions?.some(s => s.id === id);
+      if (phoneClient && !deleted) showAlert(String(error)); // The screen closes next; keep the reason.
     })
     .finally(() => {
       if (!current()) return;
@@ -1222,7 +1228,7 @@ function openPane({ justLaunched = false } = {}) {
     panes.set(id, store.pane);
     store.pane.awaitingLive = justLaunched && store.snapshot.views[id]?.state === "parked";
     updateInspector();
-    store.pane.open();
+    store.pane.open({ keyboard: waiting });
     return;
   }
   if (native) {
@@ -1527,7 +1533,11 @@ function openPane({ justLaunched = false } = {}) {
   terminal.onData(text => send("keys", { data: Array.from(new TextEncoder().encode(text)) }));
   terminal.onResize(size => send("resize", size));
   observer.observe(surface);
-  terminal.focus();
+  // A focus inside the row tap raises the keyboard. Keep focus, with the keyboard down.
+  if (phoneClient && !waiting) keybar.focusHidden();
+  else terminal.focus();
+  // Without a tap (a notification), Android WebView keeps the keyboard down; MainActivity raises it.
+  if (android && waiting) window.moomuxAndroidKeyboard?.postMessage("show");
 }
 
 if (macDesktop) window.moomuxGhosttyDrop = (instance, op, name, base64, epoch) =>
@@ -2136,6 +2146,13 @@ function sessionAction(method, args) {
     const end = () => phoneBusy.splice(phoneBusy.indexOf(entry), 1);
     work.then(end, end);
   }
+  if (method === "SaveFile") {
+    // A slow connection can take seconds per file; keep a notice up until the reply.
+    const message = `Uploading ${args.name}…`;
+    showNotice(message, { pending: true });
+    const end = () => { if ($("notice").textContent === message && !$("notice").hidden) showNotice(""); };
+    work.then(end, end);
+  }
   return work;
 }
 function showNotice(message, options) { notices.show(message, options); }
@@ -2182,6 +2199,7 @@ const { phoneChanges, openFile, openTerminalFile, showTerminalFile, askDelete, a
   reviewTarget: id => store.online && !store.switching && store.selected === id &&
     store.snapshot.sessions?.find(s => s.id === id),
   sessionById: id => store.online && !store.switching && store.snapshot.sessions?.find(s => s.id === id),
+  onDeleting: id => { deletingSession = id; },
   onDeleted: id => { if (phoneClient && store.selected === id) leavePhoneSession(); },
   reviewLive: id => ["working", "needs-input", "background", "done"].includes(store.snapshot.views[id]?.state),
   phoneTag,
@@ -2309,6 +2327,12 @@ function installPhoneNotices() {
   }
   return {visible, cancelPending, resolve: () => resolve().catch(console.error)};
 }
+// iOS status-bar tap (phone_navigation.m): scroll the pane under the screen centre to the top.
+window.addEventListener("statusbartap", () => {
+  let node = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  while (node && !(node.scrollTop > 0)) node = node.parentElement;
+  node?.scrollTo({ top: 0, behavior: "smooth" });
+});
 // A Swift import that wrote settings reloads the page, so start only after it.
 swiftImport.then(changed => { if (!changed) start(); });
 window.addEventListener("pagehide", () => {

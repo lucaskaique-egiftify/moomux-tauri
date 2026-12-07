@@ -21,14 +21,14 @@ const $ = id => document.getElementById(id);
 // (phone-changes.js) are built by hand on top of Hunkwork.
 export function installForms({ call, host, selection, canCreate, hideSurface, notice, alert, inspectFiles, prepareSessionCreated, phoneGit,
   organization, sessionEdit, desktop, macDesktop, reviewTarget, reviewLive, phoneTag, onManageRefresh,
-  sessionById = reviewTarget, onDeleted }) {
+  sessionById = reviewTarget, onDeleting, onDeleted }) {
   const f = store.forms;
   function show(dialog) {
     hideSurface(true);
     dialog.showModal();
   }
   Object.assign(f, { call, host, selection, canCreate, hideSurface, notice, alert, inspectFiles, prepareSessionCreated, phoneGit,
-    organization, sessionEdit, desktop, macDesktop, reviewTarget, reviewLive, phoneTag, sessionById, onDeleted, show,
+    organization, sessionEdit, desktop, macDesktop, reviewTarget, reviewLive, phoneTag, sessionById, onDeleting, onDeleted, show,
     showChanges, phoneCreate: !!document.querySelector(".phone-list") });
   if (f.phoneCreate || desktop) installPromptSnippets($("create-form"), () => f.createAgent());
   onManageRefresh(() => f.refreshManage());

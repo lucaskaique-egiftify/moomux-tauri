@@ -329,10 +329,14 @@ async function commitAction({ method, id, identity }) {
     throw Error("This session is no longer available for that action.");
   }
   mutating.value = true;
+  if (del) f.onDeleting?.(id);
   try { return await f.call(method, { id }); }
   catch (e) {
     throw Object.assign(Error(`${del ? "Couldn’t delete the session" : "Couldn’t kill tmux"}: ${e.message || e}`), { retry: true });
-  } finally { mutating.value = false; }
+  } finally {
+    if (del) f.onDeleting?.(null);
+    mutating.value = false;
+  }
 }
 
 Object.assign(f, { openManage, askAction });
