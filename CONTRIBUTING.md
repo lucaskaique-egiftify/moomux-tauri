@@ -111,6 +111,8 @@ not change a published release.
 
 ## Dependencies
 
+[DEPENDENCIES.md](DEPENDENCIES.md) has the update steps and what is held back now, with the reasons.
+
 Nothing published less than 72 hours ago gets in: a crate that `Cargo.lock` adds or changes,
 an npm package that `package-lock.json` adds or changes, or an action in a workflow. Pin actions
 to a commit SHA with the version as a trailing comment. `.npmrc` sets `min-release-age=3`, so
