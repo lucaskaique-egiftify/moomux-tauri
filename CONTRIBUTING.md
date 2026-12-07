@@ -112,9 +112,16 @@ not change a published release.
 ## Dependencies
 
 Nothing published less than 72 hours ago gets in: a crate that `Cargo.lock` adds or changes,
-or an action in a workflow. Pin actions to a commit SHA with the version as a trailing comment.
-CI runs `tools/dependency_age.sh`. An urgent security fix that cannot wait goes through with
-`MIN_AGE_HOURS=0`, said out loud in the pull request.
+an npm package that `package-lock.json` adds or changes, or an action in a workflow. Pin actions
+to a commit SHA with the version as a trailing comment. `.npmrc` sets `min-release-age=3`, so
+`npm install` skips newer releases itself; Cargo has no such setting, so run
+`tools/dependency_age.sh` after `cargo update`. CI runs it on every change. An urgent security
+fix that cannot wait goes through with `MIN_AGE_HOURS=0`, said out loud in the pull request.
+
+`tools/audit.sh` checks both lock files against the advisory databases (`cargo audit` and
+`npm audit`). CI runs it on every change and weekly (`.github/workflows/audit.yml`). Install the
+tool once with `cargo install cargo-audit --version 0.23.0 --locked`. An advisory you accept for
+now goes in `.cargo/audit.toml`, with the reason and the date it goes.
 
 ## Code and comments
 
