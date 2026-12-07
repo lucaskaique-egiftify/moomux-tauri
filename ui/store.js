@@ -32,5 +32,11 @@ export const store = shallowReactive({
   sidebarCollapsed: false,                         // the Mac toolbar's sidebar toggle (mac-toolbar.js)
   busy: [],                                        // running writes shown in the Mac toolbar: { label }
   refreshWorkspace: null,                          // app.js's refreshWorkspace, for the Mac toolbar's refresh button
+  detail: null,                                    // what the detail pane shows, assembled by app.js details() (see DetailPane.vue)
+  detailStatus: { text: "", shown: false },        // the phone's worktree change summary row
+  detailLinks: { ticket: "", pr: "", merge: "", open: null }, // the phone's ticket, pull request and MergeRight links
+  inspector: null,                                 // { session, view, connected, force } for the Mac inspector; a new object per update
+  inspectorTools: null,                            // calls the Mac inspector needs from app.js (set once by app.js)
+  paneError: "",                                   // the detail pane's alert text
   dispatch: null,                                  // sessionAction(method, args), set by app.js
 });

@@ -16,48 +16,7 @@
   </dialog>
   <MacNotesSheet v-if="desktop" />
   <AboutSheet />
-  <section id="detail">
-    <header :data-tauri-drag-region="macDesktop ? '' : null"><button id="back" aria-label="‹ Sessions" title="Back to sessions"><span class="header-label">‹ Sessions</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></svg></button><strong id="title">Workspace</strong>
-      <span id="selected-quip" hidden><span></span></span>
-      <button id="detail-computer" aria-label="Choose computer" title="Choose computer">
-        <svg aria-hidden="true" width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1" y="1" width="16" height="10" rx="2"/><path d="M9 11v3m-4 0h8"/></svg>
-      </button>
-      <button id="pane-changes" type="button" aria-label="View Changes" title="View Changes" hidden><span class="header-label">+/−</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5v6m-3-3h6m-2 13L18 3m-2 15h6"/></svg></button>
-      <button v-if="!desktop" id="manage" aria-label="Actions…" title="Actions…" hidden><span class="header-label">Actions…</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12h.1m3.9 0h.1m3.9 0h.1"/></svg></button>
-      <Teleport v-if="desktop" :to="layout.wide ? '.mac-toolbar-actions' : '#detail > header'" defer>
-        <div class="mac-toolbar-terminal-actions" role="group" aria-label="Terminal actions"></div>
-      </Teleport>
-      <Teleport to=".mac-toolbar-terminal-actions" :disabled="!desktop" defer>
-        <button id="detach" aria-label="Detach from tmux" aria-description="The tmux session keeps running." title="Detach from tmux — keep the session running" hidden><span class="header-label">Detach</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M11 4H5v16h6m-1-8h11m-5-5 5 5-5 5"/></svg></button>
-      </Teleport>
-      <Teleport to=".mac-toolbar-terminal-actions" :disabled="!desktop" defer>
-        <button id="terminal-info" type="button" title="Session details (⌘I)" aria-controls="placeholder" aria-expanded="false" aria-keyshortcuts="Meta+I" hidden>Info</button>
-      </Teleport>
-    </header>
-    <div id="placeholder"><div id="session-context"><h1 id="heading">Select a session</h1>
-      <section id="create-hint" hidden><h2>Last Action</h2><p id="create-hint-text"></p></section>
-      <p id="description">Choose a session to see its status and terminal.</p>
-      <div id="phone-git-actions" hidden><button id="phone-changes">View Changes</button><button id="phone-review">Review in tmux</button><small id="detail-review-hint" hidden>Review needs a live session.</small></div>
-      <div id="detail-change-status" hidden><span class="context-row"><span>Changes</span><b></b></span></div>
-      <section id="detail-pr" hidden><h2>Pull Request</h2><div id="detail-pr-fields"></div></section>
-      <section id="phone-first-prompt" aria-labelledby="first-prompt-title" hidden>
-        <h2 id="first-prompt-title">First Prompt</h2>
-        <p id="first-prompt-text"></p>
-      </section>
-      </div><p id="pane-error" role="alert"></p><button id="attach" hidden>Attach terminal</button>
-      <div id="detail-links" role="navigation" aria-label="Session links" hidden><a id="detail-ticket-link">Ticket</a><a id="detail-pr-link">Pull Request</a><a id="detail-merge-link" hidden>Open in MergeRight</a></div>
-      <div id="phone-detail-edits" hidden>
-        <button id="detail-folder">Folder <span></span></button>
-        <button id="detail-pin">Pin to Top</button><button id="detail-protect">Protect from Deletion</button><button id="detail-archive">Archive</button>
-        <button id="detail-rename">Rename…</button><button id="detail-tags">Tags…</button>
-      </div>
-      <div id="phone-detail-lifecycle" hidden><button id="detail-park">Kill tmux</button><button id="detail-delete">Delete Session…</button></div>
-      <span id="mac-inspector-actions" hidden><button id="inspector-review">Review</button> <button id="inspector-diff-tool">Open in Diff Tool</button></span>
-      <dl id="mac-inspector-fields" hidden></dl>
-    </div>
-    <div id="terminal" hidden></div>
-    <template id="terminal-keys" v-html="terminalKeys"></template>
-  </section>
+  <DetailPane />
 </main>
 <div id="recent-messages-root"></div>
 <PhoneSettings v-if="phoneClient" />
@@ -95,19 +54,9 @@ import SettingsSheet from "./components/SettingsSheet.vue";
 import HiddenModelsSheet from "./components/HiddenModelsSheet.vue";
 import ProjectSheet from "./components/ProjectSheet.vue";
 import MacAlert from "./components/MacAlert.vue";
+import DetailPane from "./components/DetailPane.vue";
 // Native <template> elements hold inert markup in .content; v-html fills that, plain children would not.
 const aboutFrame = '<iframe title="Version and acknowledgements" sandbox src="about.html"></iframe>';
-const terminalKeys = `
-      <div class="terminal-keybar" role="group" aria-label="Terminal keys">
-        <button data-key="Escape" aria-label="Send Escape">Esc</button>
-        <button data-key="Tab" aria-label="Send Tab">Tab</button>
-        <button data-key="ArrowLeft" aria-label="Send Arrow Left">←</button>
-        <button data-key="ArrowDown" aria-label="Send Arrow Down">↓</button>
-        <button data-key="ArrowUp" aria-label="Send Arrow Up">↑</button>
-        <button data-key="ArrowRight" aria-label="Send Arrow Right">→</button>
-        <button data-key="Backspace" aria-label="Send Backspace">⌫</button>
-      </div>
-    `;
 </script>
 
 <style>

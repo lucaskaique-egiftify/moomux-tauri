@@ -1,3 +1,5 @@
+import { createApp } from "vue";
+import TerminalKeys from "./components/TerminalKeys.vue";
 import { installSnippets } from "./snippets.js";
 import { installPaneFiles } from "./pane-files.js";
 import { installKeybarModifiers } from "./keybar-modifiers.js";
@@ -10,7 +12,8 @@ const keys = { Escape: "\x1b", Tab: "\t", Backspace: "\x7f", Enter: "\r", ClearL
 
 export function installKeybar(terminal, getAgent, attachmentOptions) {
   const template = document.getElementById("terminal-keys");
-  const bar = template.content.firstElementChild.cloneNode(true);
+  const keybarApp = createApp(TerminalKeys);
+  const bar = keybarApp.mount(document.createElement("div")).$el;
   template.after(bar);
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
@@ -137,6 +140,6 @@ export function installKeybar(terminal, getAgent, attachmentOptions) {
     pickFiles: files ? () => files.pick() : undefined,
     keyboardDismissed() { keyboard?.dismissed(); },
     hide(hidden) { stop(); if (hidden) { pad?.close(); keyboard?.cancel(); modifiers?.reset(); snippets?.hide(); files?.reset(); } bar.hidden = hidden; },
-    dispose() { stop(); pad?.dispose(); keyboard?.cancel(); keyboard?.dispose(); modifiers?.dispose(); snippets?.dispose(); files?.dispose(); listeners.abort(); bar.remove(); },
+    dispose() { stop(); pad?.dispose(); keyboard?.cancel(); keyboard?.dispose(); modifiers?.dispose(); snippets?.dispose(); files?.dispose(); listeners.abort(); keybarApp.unmount(); bar.remove(); },
   };
 }
