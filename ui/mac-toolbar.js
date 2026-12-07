@@ -1,10 +1,16 @@
-import { shallowReactive } from "vue";
+import { nextTick, shallowReactive } from "vue";
 import { store } from "./store.js";
 
 // The Mac toolbar's moving parts. MacToolbar.vue and AgentUsage.vue place themselves from `layout`.
 const wide = matchMedia("(min-width: 651px)");
 export const layout = shallowReactive({ wide: wide.matches, selected: document.body.classList.contains("selected") });
-wide.addEventListener("change", () => { layout.wide = wide.matches; });
+// Crossing the width moves the terminal actions between the toolbar and the detail header (Vue
+// teleports), and moving a node drops focus from inside it. Hand focus back once they have moved.
+wide.addEventListener("change", () => {
+  const focused = document.activeElement?.closest(".mac-toolbar-terminal-actions") && document.activeElement;
+  layout.wide = wide.matches;
+  if (focused) nextTick(() => focused.focus({ preventScroll: true }));
+});
 new MutationObserver(() => { layout.selected = document.body.classList.contains("selected"); })
   .observe(document.body, { attributes: true, attributeFilter: ["class"] });
 
