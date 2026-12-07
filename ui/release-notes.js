@@ -1,11 +1,11 @@
 import { version as previewVersion } from "../src-tauri/tauri.conf.json";
 import previewNotes from "./preview-notes.json";
-import "./mac-notes.css";
+import { store } from "./store.js";
 
-const valid = value => typeof value === "string" && /^\d{1,9}(\.\d{1,9}){1,3}$/.test(value);
-const compare = (a, b) => a.localeCompare(b, "en", { numeric: true });
+export const valid = value => typeof value === "string" && /^\d{1,9}(\.\d{1,9}){1,3}$/.test(value);
+export const compare = (a, b) => a.localeCompare(b, "en", { numeric: true });
 
-function releaseList(data) {
+export function releaseList(data) {
   const current = data?.version;
   return valid(current) && Array.isArray(data.releases) ? data.releases.slice(0, 32)
     .filter(r => valid(r?.version) && compare(r.version, current) <= 0 && Array.isArray(r.sections))
@@ -17,7 +17,7 @@ function releaseList(data) {
     .filter(r => r.sections.length) : [];
 }
 
-function takeUnseen(current, releases, key, mark = true) {
+export function takeUnseen(current, releases, key, mark = true) {
   if (!releases.length) return [];
   const seen = localStorage.getItem(key);
   if (mark && (!valid(seen) || compare(current, seen) > 0)) localStorage.setItem(key, current);
@@ -26,9 +26,7 @@ function takeUnseen(current, releases, key, mark = true) {
 
 // With `present`, new notes open a sheet by themselves (as the Swift app does at
 // launch) and count as read only once that sheet is up.
-function notesPanel(panel, key, subject, present) {
-  const summary = panel.querySelector("summary");
-  const body = panel.querySelector("div");
+function notesPanel(slot, key, subject, present) {
   let signature;
   return data => {
     const current = data?.version;
@@ -36,16 +34,12 @@ function notesPanel(panel, key, subject, present) {
     const next = JSON.stringify([current, releases]);
     if (next === signature) return;
     signature = next;
-    panel.hidden = !releases.length;
-    if (panel.hidden) {
-      panel.open = false;
-      body.replaceChildren();
+    if (!releases.length) {
+      store.notes[slot] = null;
       return;
     }
     const unseen = takeUnseen(current, releases, key, !present);
-    panel.open = unseen.length > 0;
-    summary.textContent = subject;
-    body.replaceChildren(releaseContent(unseen.length ? unseen : releases));
+    store.notes[slot] = { subject, releases: unseen.length ? unseen : releases, open: unseen.length > 0 };
     if (present && unseen.length) {
       const show = () => {
         if (!present()) return;
@@ -59,124 +53,24 @@ function notesPanel(panel, key, subject, present) {
   };
 }
 
-function releaseContent(releases, versionHeading = "h3") {
-  const content = document.createDocumentFragment();
-  for (const release of releases) {
-    const heading = document.createElement(versionHeading);
-    heading.textContent = release.version;
-    content.append(heading);
-    for (const { title, items } of release.sections) {
-      if (title) {
-        const label = document.createElement("strong");
-        label.textContent = title;
-        content.append(label);
-      }
-      const list = document.createElement("ul");
-      for (const text of items) {
-        const item = document.createElement("li");
-        item.textContent = text;
-        list.append(item);
-      }
-      content.append(list);
-    }
-  }
-  return content;
-}
+export const appKey = "WhatsNew.lastSeenVersion", coreKey = "WhatsNew.lastSeenCoreVersion";
+export const appData = { version: previewVersion, releases: previewNotes };
+export { previewVersion };
 
-const appKey = "WhatsNew.lastSeenVersion", coreKey = "WhatsNew.lastSeenCoreVersion";
-const appData = { version: previewVersion, releases: previewNotes };
-
-function macNotes(hidePane) {
-  const sheet = document.getElementById("mac-notes-sheet");
-  const history = document.getElementById("mac-notes-history");
-  const body = sheet.querySelector(".mac-notes-body");
-  const bundled = releaseList(appData);
-  let core = [], version, ready = false, historyMode = false;
-  let macShown = [], coreShown = [];
-  function render(mac, core) {
-    body.replaceChildren();
-    for (const [name, releases] of [["Mac", mac], ["Core", core]]) {
-      if (!releases.length) continue;
-      const heading = document.createElement("h3");
-      heading.textContent = name;
-      const group = document.createElement("section");
-      group.append(heading, releaseContent(releases, "h4"));
-      body.append(group);
-    }
-    if (!sheet.open) {
-      hidePane(true);
-      sheet.showModal();
-      body.scrollTop = 0;
-    }
-  }
-  function present() {
-    if (!ready || document.querySelector("dialog[open]:not(#mac-notes-sheet)")) return;
-    if (sheet.open && historyMode) return;
-    const mac = takeUnseen(previewVersion, bundled, appKey);
-    const fresh = takeUnseen(version, core, coreKey);
-    if (!mac.length && !fresh.length) return;
-    if (!sheet.open) {
-      macShown = mac;
-      coreShown = [];
-    }
-    const versions = new Set(fresh.map(r => r.version));
-    coreShown = fresh.concat(coreShown.filter(r => !versions.has(r.version)));
-    historyMode = false;
-    render(macShown, coreShown);
-  }
-  history.hidden = false;
-  history.onclick = () => {
-    if (document.querySelector("dialog[open]")) return;
-    historyMode = true;
-    // Opening history before Watch answers counts as viewing the bundled notes.
-    takeUnseen(previewVersion, bundled, appKey);
-    takeUnseen(version, core, coreKey);
-    render(bundled, core);
-  };
-  window.addEventListener("moomux-release-history", () => history.click());
-  sheet.onclose = () => {
-    if (!document.querySelector("dialog[open]")) hidePane(false);
-  };
-  document.addEventListener("close", () => queueMicrotask(present), true);
-  const timeout = setTimeout(() => { ready = true; present(); }, 2000);
-  let signature;
-  return data => {
-    clearTimeout(timeout);
-    ready = true;
-    const releases = releaseList(data);
-    const next = JSON.stringify([data?.version, releases]);
-    if (next !== signature) {
-      signature = next;
-      version = data?.version;
-      core = releases;
-      if (historyMode && sheet.open) {
-        takeUnseen(version, core, coreKey);
-        render(bundled, core);
-      }
-    }
-    present();
-  };
-}
+// MacNotesSheet.vue listens for this; the native menu sends it too.
+export const openNotesHistory = () => window.dispatchEvent(new Event("moomux-release-history"));
 
 // Watch advertises the running and latest core as bare X.Y.Z, separately
 // from the app's own release-note version format.
 const coreVersion = value => typeof value === "string" && /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(value);
 
-export function installReleaseNotes(macDesktop, hidePane, present) {
-  const panel = id => document.getElementById(id);
-  if (!macDesktop) notesPanel(panel("app-notes"), appKey, "Moomux", present)(appData);
-  const core = macDesktop ? macNotes(hidePane) : notesPanel(panel("core-notes"), coreKey, "Core");
-  const update = panel(macDesktop ? "mac-core-update" : "core-update");
-  const label = macDesktop ? update.querySelector("summary") : update;
+export function installReleaseNotes(macDesktop, present) {
+  if (!macDesktop) notesPanel("app", appKey, "Moomux", present)(appData);
+  const core = macDesktop ? data => { store.whatsNew = { data }; } : notesPanel("core", coreKey, "Core");
   return snapshot => {
     core(snapshot?.whats_new);
     const info = snapshot?.update_available;
-    const text = coreVersion(info?.current) && coreVersion(info?.latest) && compare(info.latest, info.current) > 0
+    store.notes.update = coreVersion(info?.current) && coreVersion(info?.latest) && compare(info.latest, info.current) > 0
       ? `Core reports an update: ${info.current} → ${info.latest}` : "";
-    if (text !== label.textContent) {
-      if (macDesktop) update.open = false;
-      label.textContent = text;
-    }
-    update.hidden = !text;
   };
 }

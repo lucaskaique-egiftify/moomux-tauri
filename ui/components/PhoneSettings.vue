@@ -212,7 +212,7 @@ watch(connected, () => {
         <label><input id="phone-use-ghostty" type="checkbox" role="switch" aria-describedby="phone-renderer-help" v-model="ghostty" @change="device(ghosttyPreference, ghostty)">Use Ghostty</label>
         <p id="phone-renderer-help">Turn off to use xterm.js. Both use the same colors, from the Ghostty config file on the computer. Applies the next time you open a terminal.</p>
       </fieldset>
-      <button id="list-usage-settings" class="destination" type="button">Usage Settings</button>
+      <button id="list-usage-settings" class="destination" type="button" @click="store.usageSettingsOpen = true">Usage Settings</button>
     </section>
     <section id="phone-settings-agents" ref="agentsPage" :hidden="page === 'root'">
       <template v-if="page === 'agents' && agentsView">

@@ -1,4 +1,4 @@
-import { shallowReactive } from "vue";
+import { reactive, shallowReactive } from "vue";
 import { normalizeHost } from "./host.js";
 
 const host = (localStorage.getItem("host") || "").trim();
@@ -21,5 +21,16 @@ export const store = shallowReactive({
   deviceDefaults: null,                            // { autofocusNewSession, mergeRightLinks } from mac-settings.js; importing it here would reorder the CSS
   computerName: null,                              // computerName(target), set by app.js
   forms: shallowReactive({}),                      // installForms options plus the create and manage sheets' controllers, filled by forms.js and the sheets
+  listNotice: { message: "", button: false },      // the session list's empty/offline notice; list-state.js writes it, ListState.vue shows it
+  usage: {},                                       // { usage, codex_usage, usage_setup } from the latest snapshot (usage.js)
+  freeQuota: localStorage.getItem("showFreeQuota") === "true", // show quota left instead of used
+  usageSettingsOpen: false,                        // asks the phone Usage Settings sheet to open (UsageSheets.vue)
+  notes: reactive({ app: null, core: null, update: "" }), // release-note panels: { subject, releases, open } or null, plus the core update text
+  whatsNew: { data: undefined },                   // the Mac What's New sheet's input, replaced on every snapshot (MacNotesSheet.vue)
+  appUpdate: null,                                 // { text, page } when a newer Mac app exists (app-update.js)
+  aboutOpen: false,                                // asks the About sheet to open (AboutSheet.vue)
+  sidebarCollapsed: false,                         // the Mac toolbar's sidebar toggle (mac-toolbar.js)
+  busy: [],                                        // running writes shown in the Mac toolbar: { label }
+  refreshWorkspace: null,                          // app.js's refreshWorkspace, for the Mac toolbar's refresh button
   dispatch: null,                                  // sessionAction(method, args), set by app.js
 });

@@ -7,74 +7,33 @@
   <symbol id="glyph-parked" viewBox="0 0 16 16"><path stroke-width="1.05" d="M5.2 4.8a5.6 5.6 0 1 0 7.6 7.6 6.1 6.1 0 0 1-7.6-7.6Z"/><path stroke-width=".85" d="M9 .8h2l-2 2.4h2m1.1.3h1.6l-1.6 2h1.6m-4.3.5h1.5L9.4 8h1.5"/></symbol>
   <symbol id="glyph-unknown" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.1c0-2.1 4-2.1 4 0 0 1.4-2.2 1.4-2.2 3M8 11h.1"/></symbol>
 </svg>
+<MacToolbar v-if="desktop" />
 <main>
-  <aside>
-    <header><strong>Moomux</strong><button id="new" disabled aria-label="New session">New…</button><button id="computer" aria-label="Choose computer">Computer…</button></header>
-    <div class="filters">
-      <input id="search" type="search" placeholder="Find a session" aria-label="Find a session">
-      <label><input id="archived" type="checkbox"> Archived Only</label>
-      <label id="lens-control" hidden><input id="folder-first" type="checkbox" disabled> Group by Folder</label>
-    </div>
-    <p id="list-state" aria-live="polite" hidden></p>
-    <nav id="sessions" aria-label="Sessions"></nav>
-    <details id="agent-usage" hidden>
-      <summary aria-label="Agent usage"><span id="usage-line"></span></summary>
-      <div id="usage-detail"></div>
-      <label id="phone-quota-pref" hidden><input type="checkbox" id="phone-free-quota"> Show free quota</label>
-    </details>
-    <footer><span id="status" role="status">Connecting…</span>
-      <button id="mac-notes-history" aria-haspopup="dialog" hidden>What’s New</button>
-      <button id="about" aria-haspopup="dialog" hidden>About…</button>
-      <button id="recent-messages" type="button" aria-haspopup="dialog" hidden>Recent Messages…</button>
-      <button id="settings" aria-haspopup="dialog" hidden>Settings…</button>
-    </footer>
-    <section class="release-notes" aria-label="Release notes">
-      <p id="core-update" hidden></p>
-      <details id="mac-core-update" hidden>
-        <summary></summary>
-        <p>Update the core on the computer running <code>moomux serve</code>. For a Homebrew install, run <code>brew update &amp;&amp; brew upgrade moomux</code>; otherwise use the original install method. Restart the core after upgrading. This does not update Moomux.</p>
-      </details>
-      <details id="mac-app-update" hidden><summary></summary><p></p></details>
-      <details id="app-notes" hidden><summary></summary><div></div></details>
-      <details id="core-notes" hidden><summary></summary><div></div></details>
-    </section>
-  </aside>
-  <dialog id="mac-notes-sheet" class="mac-compact-dialog" aria-labelledby="mac-notes-title">
-    <h2 id="mac-notes-title">What’s New</h2>
-    <div class="mac-notes-body"></div>
-    <form method="dialog"><button autofocus data-close>Done</button></form>
-  </dialog>
-  <dialog id="phone-usage-sheet" aria-label="Usage">
-    <header><h2>Usage</h2><form method="dialog"><button data-close>Done</button></form></header>
-    <button id="open-usage-settings" type="button">Usage Settings</button>
-    <button id="usage-agent-settings" type="button" hidden>Manage Agents &amp; Models</button>
-  </dialog>
-  <dialog id="phone-usage-settings" aria-label="Usage Settings">
-    <header><h2>Usage Settings</h2><form method="dialog"><button data-close>Done</button></form></header>
-    <h3>Display on This Device</h3>
-    <label><input id="settings-free-quota" type="checkbox"> Show Free Quota</label>
-    <h3 id="phone-usage-host"></h3>
-    <p id="phone-usage-advice"></p><code id="phone-usage-command"></code>
-  </dialog>
+  <Sidebar />
   <dialog id="select-sheet" aria-labelledby="select-sheet-title"><h2 id="select-sheet-title"></h2><div class="select-sheet-list"></div></dialog>
   <dialog id="phone-notes" aria-labelledby="phone-notes-title">
     <header><h2 id="phone-notes-title">What’s New</h2><form method="dialog"><button data-close>Done</button></form></header>
   </dialog>
-  <dialog id="about-sheet" class="mac-compact-dialog" aria-labelledby="about-title">
-    <h2 id="about-title">About Moomux</h2>
-    <template v-html="aboutFrame"></template>
-    <form method="dialog"><button autofocus data-close>Done</button></form>
-  </dialog>
+  <MacNotesSheet v-if="desktop" />
+  <AboutSheet />
   <section id="detail">
-    <header><button id="back" aria-label="‹ Sessions" title="Back to sessions"><span class="header-label">‹ Sessions</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></svg></button><strong id="title">Workspace</strong>
+    <header :data-tauri-drag-region="macDesktop ? '' : null"><button id="back" aria-label="‹ Sessions" title="Back to sessions"><span class="header-label">‹ Sessions</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></svg></button><strong id="title">Workspace</strong>
       <span id="selected-quip" hidden><span></span></span>
       <button id="detail-computer" aria-label="Choose computer" title="Choose computer">
         <svg aria-hidden="true" width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1" y="1" width="16" height="10" rx="2"/><path d="M9 11v3m-4 0h8"/></svg>
       </button>
       <button id="pane-changes" type="button" aria-label="View Changes" title="View Changes" hidden><span class="header-label">+/−</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5v6m-3-3h6m-2 13L18 3m-2 15h6"/></svg></button>
-      <button id="manage" aria-label="Actions…" title="Actions…" hidden><span class="header-label">Actions…</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12h.1m3.9 0h.1m3.9 0h.1"/></svg></button>
-      <button id="terminal-info" type="button" title="Session details (⌘I)" aria-controls="placeholder" aria-expanded="false" aria-keyshortcuts="Meta+I" hidden>Info</button>
-      <button id="detach" aria-label="Detach from tmux" aria-description="The tmux session keeps running." title="Detach from tmux — keep the session running" hidden><span class="header-label">Detach</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M11 4H5v16h6m-1-8h11m-5-5 5 5-5 5"/></svg></button></header>
+      <button v-if="!desktop" id="manage" aria-label="Actions…" title="Actions…" hidden><span class="header-label">Actions…</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12h.1m3.9 0h.1m3.9 0h.1"/></svg></button>
+      <Teleport v-if="desktop" :to="layout.wide ? '.mac-toolbar-actions' : '#detail > header'" defer>
+        <div class="mac-toolbar-terminal-actions" role="group" aria-label="Terminal actions"></div>
+      </Teleport>
+      <Teleport to=".mac-toolbar-terminal-actions" :disabled="!desktop" defer>
+        <button id="detach" aria-label="Detach from tmux" aria-description="The tmux session keeps running." title="Detach from tmux — keep the session running" hidden><span class="header-label">Detach</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M11 4H5v16h6m-1-8h11m-5-5 5 5-5 5"/></svg></button>
+      </Teleport>
+      <Teleport to=".mac-toolbar-terminal-actions" :disabled="!desktop" defer>
+        <button id="terminal-info" type="button" title="Session details (⌘I)" aria-controls="placeholder" aria-expanded="false" aria-keyshortcuts="Meta+I" hidden>Info</button>
+      </Teleport>
+    </header>
     <div id="placeholder"><div id="session-context"><h1 id="heading">Select a session</h1>
       <section id="create-hint" hidden><h2>Last Action</h2><p id="create-hint-text"></p></section>
       <p id="description">Choose a session to see its status and terminal.</p>
@@ -125,7 +84,12 @@ import FileSheet from "./components/FileSheet.vue";
 import SessionEditSheet from "./components/SessionEditSheet.vue";
 import OrganizeSheet from "./components/OrganizeSheet.vue";
 import FolderControls from "./components/FolderControls.vue";
-import { phoneClient } from "./platform.js";
+import { desktop, macDesktop, phoneClient } from "./platform.js";
+import { layout } from "./mac-toolbar.js";
+import MacToolbar from "./components/MacToolbar.vue";
+import Sidebar from "./components/Sidebar.vue";
+import MacNotesSheet from "./components/MacNotesSheet.vue";
+import AboutSheet from "./components/AboutSheet.vue";
 import PhoneSettings from "./components/PhoneSettings.vue";
 import SettingsSheet from "./components/SettingsSheet.vue";
 import HiddenModelsSheet from "./components/HiddenModelsSheet.vue";

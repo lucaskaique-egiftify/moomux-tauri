@@ -33,7 +33,9 @@ import { sessionListState } from "./list-state.js";
 import { sessionGroups } from "./list-lenses.js";
 import { listFolds } from "./list-folds.js";
 import { folderControls } from "./folder-controls.js";
-import { installUsage } from "./usage.js";
+import "./usage.css";
+import "./mac-notes.css";
+import { updateUsage } from "./usage.js";
 import { installReleaseNotes } from "./release-notes.js";
 import { applyPalette, knownState, stateIcon, stateLabel } from "./session-state.js";
 import { drawBadge, sessionBadges } from "./session-badges.js";
@@ -56,7 +58,8 @@ import { installPhoneDrawers } from "./phone-drawer.js";
 import { installAndroidSelectSheets } from "./android-select-sheet.js";
 import { installPhoneSelection } from "./phone-selection.js";
 import { installMacXtermSwipe } from "./mac-xterm-swipe.js";
-import { installDesktopToolbar } from "./mac-toolbar.js";
+import "./mac-toolbar.css";
+import { busy, showSidebar, toggleSidebar } from "./mac-toolbar.js";
 import { mountToolbarRefresh } from "glass-controls";
 import { installParkedAttach } from "./parked-attach.js";
 import { installSessionBatch } from "./session-batch.js";
@@ -70,13 +73,13 @@ import { importSwiftSettings } from "./swift-import.js";
 const { invoke, Channel } = window.__TAURI__.core;
 const $ = id => document.getElementById(id);
 const notices = mountRecentMessages($("recent-messages-root"), () => store.pane);
-const updateListState = sessionListState($("list-state"), () => sessionAction("Config"), draw,
+const updateListState = sessionListState(() => sessionAction("Config"), draw,
   window.moomuxDesktop && /\bMacintosh\b/.test(navigator.userAgent) ? () => openDesktopSettings() : undefined);
 // The desktop styles retain their original selector. AppKit-only layout and
 // native integrations are gated separately.
 document.documentElement.classList.toggle("mac-settings", desktop);
 document.documentElement.classList.toggle("mac-desktop", macDesktop);
-const desktopToolbar = desktop && installDesktopToolbar($, refreshWorkspace, macDesktop);
+store.refreshWorkspace = refreshWorkspace;
 let themeCatalogue;
 function readThemes() {
   return themeCatalogue ??= sessionAction("Themes").then(reply =>
@@ -177,21 +180,8 @@ if (desktop || phoneClient) {
     localStorage.setItem("terminalScreenReader", String(terminalReader.checked));
     for (const openPane of panes.values()) openPane.setScreenReader?.(terminalReader.checked);
   };
-  const about = $("about-sheet");
-  $("about").hidden = false;
-  $("about").onclick = () => {
-    if (document.querySelector("dialog[open]")) return;
-    store.pane?.hide(true);
-    const template = about.querySelector("template");
-    template.after(template.content.cloneNode(true));
-    about.showModal();
-  };
-  about.onclose = () => {
-    about.querySelector("iframe")?.remove();
-    if (!document.querySelector("dialog[open]")) store.pane?.hide(false);
-  };
 }
-const updateReleaseNotes = desktop || phoneClient ? installReleaseNotes(desktop, hidden => store.pane?.hide(hidden), phoneClient ? () => {
+const updateReleaseNotes = desktop || phoneClient ? installReleaseNotes(desktop, phoneClient ? () => {
   if (document.querySelector("dialog[open]")) return false;
   $("phone-notes").showModal();
   return true;
@@ -241,9 +231,6 @@ $("pane-changes").onclick = () => runPhoneGit(store.selected, "Diff", store.pane
 $("phone-review").onclick = () => runPhoneGit(store.selected, "Review");
 const lens = $("folder-first");
 const supportsLenses = desktop || phoneClient;
-const updateUsage = supportsLenses ? installUsage($, desktop, () => ({
-  online: store.online && !store.switching, name: computerName(store.activeComputer) || "the connected computer",
-})) : null;
 let refreshListConfig;
 const folds = listFolds(sessionAction, draw, showNotice, () => refreshListConfig(true));
 let phoneBatch;
@@ -420,7 +407,7 @@ function runSessionCommand(command, id, value, fromRowMenu = false) {
     case "settings": return openDesktopSettings();
     case "new": return $("new").click();
     case "refresh": return refreshWorkspace();
-    case "sidebar": return desktopToolbar.toggleSidebar();
+    case "sidebar": return toggleSidebar();
     case "group": return lens.click();
     case "show-archived": return $("archived").click();
     case "attach": return openPane(true);
@@ -469,7 +456,6 @@ folderProjects.onchange = () => {
   localStorage.setItem("showFolderProjects", String(folderProjects.checked));
   draw();
 };
-$("lens-control").hidden = !supportsLenses;
 lens.onchange = () => {
   store.folderFirst = lens.checked;
   localStorage.setItem("folderFirst", String(store.folderFirst));
@@ -1074,7 +1060,7 @@ async function watch() {
       if (terminalColors) terminalColors.disconnect();
       phoneNavigation++;
       store.online = false;
-      updateUsage?.(null);
+      updateUsage(null);
       watchDisconnects++;
       $("status").textContent = `${computerLabel(store.activeComputer)} · Could not load sessions: ${next.err}`;
       draw();
@@ -1092,7 +1078,7 @@ async function watch() {
       }
     }
     updateReleaseNotes?.(next);
-    updateUsage?.(next);
+    updateUsage(next);
     if (supportsLenses) folds.watch(next);
     if (macDesktop) next.sessions?.forEach(mergeRightAvailable);
     refreshListConfig();
@@ -1118,7 +1104,7 @@ async function watch() {
     themeCatalogue = undefined;
     phoneNavigation++;
     store.online = false;
-    updateUsage?.(null);
+    updateUsage(null);
     watchDisconnects++;
     const hint = phoneClient && iphoneConnectionHint(error, computerName(store.activeComputer), answered);
     $("status").textContent = hint || `${computerLabel(store.activeComputer)} disconnected · ${error}`;
@@ -1596,7 +1582,7 @@ renderer.onchange = () => localStorage.setItem("macTerminalRenderer", renderer.v
 $("detach").onclick = () => detachPane();
 $("search").oninput = draw;
 function focusSearch() {
-  if (desktop) desktopToolbar.showSidebar();
+  if (desktop) showSidebar();
   if (!$("search").getClientRects().length) document.body.classList.remove("selected");
   $("search").focus();
 }
@@ -2133,7 +2119,7 @@ function sessionAction(method, args) {
   const work = invoke("session_action", { host: store.host, action: args ? {method, args} : {method} });
   // Slow writes and settings saves show a spinner in the Mac toolbar, as Swift's `busy` does.
   const label = macDesktop && (busyLabels[method] || (/^Set(?!Session|Folder|Project)/.test(method) && "Saving"));
-  if (label) { const end = desktopToolbar.busy(label); work.then(end, end); }
+  if (label) { const end = busy(label); work.then(end, end); }
   if (phoneClient && busyLabels[method]) {
     // Like the native app's `busy`: no computer switch while a write is in flight,
     // since a switch would drop its refusal and the form with it.

@@ -5,12 +5,23 @@ import { appearanceSetting, setAppearance } from "../appearance.js";
 import { installSidebarResize } from "../mac-sidebar-resize.js";
 import { autofocusNewSession, mergeRightLinks, settingsHooks as hooks } from "../mac-settings.js";
 import { core, load, moveProject, projectNames, hiddenModelCount, saveTheme, saveVisibility, savePreference, syncCore } from "../mac-core-settings.js";
+import { setFreeQuota, usageAdvice } from "../usage.js";
 import PairCore from "./PairCore.vue";
 
 import { desktop, macDesktop, phoneClient } from "../platform.js";
 const remember = (key, value) => localStorage.setItem(key, String(value));
 const root = document.documentElement;
 
+const usageCommand = ref();
+async function copyUsageCommand() {
+  try { await navigator.clipboard.writeText(usageCommand.value.textContent); }
+  catch {
+    const range = document.createRange();
+    range.selectNodeContents(usageCommand.value);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  }
+}
 const sheet = ref();
 const content = ref();
 const open = ref(false);
@@ -164,11 +175,11 @@ onMounted(() => {
     </section>
     <section id="settings-general-pane" aria-label="General" :hidden="category !== 'settings-general-pane'">
     <PairCore :open="open" :connected="connected" />
-    <div class="settings-section" id="usage-settings" hidden><h3>Agent usage</h3>
+    <div class="settings-section" id="usage-settings" :hidden="!desktop"><h3>Agent usage</h3>
       <fieldset aria-label="Agent usage">
-        <label class="settings-row">Quota display<select id="quota-display"><option value="used">Used</option><option value="free">Free</option></select></label>
-        <div class="settings-row" id="usage-advice"></div>
-        <div class="settings-row" id="usage-install" hidden><code id="usage-command"></code> <button type="button" id="copy-usage-command">Copy</button></div>
+        <label class="settings-row">Quota display<select id="quota-display" :value="store.freeQuota ? 'free' : 'used'" @change="setFreeQuota($event.target.value === 'free')"><option value="used">Used</option><option value="free">Free</option></select></label>
+        <div class="settings-row" id="usage-advice">{{ usageAdvice.status }}</div>
+        <div class="settings-row" id="usage-install" :hidden="!usageAdvice.command"><code id="usage-command" ref="usageCommand">{{ usageAdvice.command }}</code> <button type="button" id="copy-usage-command" @click="copyUsageCommand">Copy</button></div>
       </fieldset>
       <p class="settings-caption">Claude and Codex quota and local token totals, in the toolbar. Codex requires agent-usage 0.1.3 or later.</p>
     </div>
