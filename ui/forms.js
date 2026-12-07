@@ -6,7 +6,6 @@ import { store } from "./store.js";
 import { revisionText } from "./iphone-markdown.js";
 import { installPromptSnippets } from "./snippets.js";
 import { installTerminalActions } from "./iphone-terminal-actions.js";
-import { store } from "./store.js";
 import "./prompt-attach.css";
 import "./iphone-create.css";
 import "./mac-create.css";
