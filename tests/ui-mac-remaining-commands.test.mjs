@@ -73,13 +73,10 @@ test("Session menu targets the selected Watch row and rejects stale commands", a
   if (process.env.MAC_COMMANDS_EVIDENCE) await page.screenshot({ path: `${process.env.MAC_COMMANDS_EVIDENCE}/delete.png` });
   assert.equal(await run("archive"), false);
   await page.evaluate(() => { rows.splice(1, 1); publish(); });
-  // The glass confirmation may close with the session it asked about; if it stays, confirming is refused.
-  await page.waitForTimeout(300);
-  if (await confirmation.isVisible()) {
-    await confirmation.locator(".pilot-confirm").getByRole("button", { name: "Delete Session", exact: true }).click();
-    await confirmation.getByRole("alert").getByText("This session is no longer available for that action.").waitFor();
-    await confirmation.getByRole("button", { name: "Cancel" }).click();
-  }
+  // The confirmation stays open after its session goes, and confirming is refused.
+  await confirmation.locator(".pilot-confirm").getByRole("button", { name: "Delete Session", exact: true }).click();
+  await confirmation.getByRole("alert").getByText("This session is no longer available for that action.").waitFor();
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
   await confirmation.waitFor({ state: "hidden" });
   assert.equal(await page.evaluate(() => requests.some(r => r.method === "DeleteSession")), false);
   await page.evaluate(() => disconnect());
