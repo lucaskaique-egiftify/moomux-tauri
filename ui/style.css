@@ -131,8 +131,8 @@ h1 { font-size: 21px } p { color: var(--muted) }
   border: 1px solid #ffffff24;
   border-radius: calc(22px * var(--pad-scale));
   background: linear-gradient(#080809df, #000e);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: var(--chrome-nofilter, blur(6px));
+  backdrop-filter: var(--chrome-nofilter, blur(6px));
   box-shadow: inset 0 1px #ffffff12;
   -webkit-tap-highlight-color: transparent;
   pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none;

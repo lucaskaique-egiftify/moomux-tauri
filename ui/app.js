@@ -39,7 +39,8 @@ import { applyPalette, knownState, stateIcon, stateLabel } from "./session-state
 import { drawBadge, sessionBadges } from "./session-badges.js";
 import { installOrganization } from "./file-reorder.js";
 import { installProjectDrag, orderedProjectNames, projectGroupsInOrder } from "./mac-project-drag.js";
-import { checkWords, copyText, installMacInspector, webTag } from "./mac-inspector.js";
+import "./mac-inspector.css";
+import { copyText, webTag } from "./mac-inspector.js";
 import { installMacSessionCommands, sessionShortcutAllowed, workspaceMenuOpen } from "./mac-session-commands.js";
 import { installPilotMenu } from "./pilot-row-menu.js";
 import { createRowMenu, mountPhoneRowMenu } from "glass-controls";
@@ -94,14 +95,16 @@ function setMacMenuBounds(rects) {
   macMenuOccludedPane = target;
   requestAnimationFrame(() => updateSessionCommands?.());
 }
-const desktopInspector = desktop && installMacInspector($, sessionAction, macDesktop ? openTag : null,
-  macDesktop && !store.host && window.moomuxLocalSocket ? options => invoke("open_local_diff_tool", options) : null,
-  macDesktop, macDesktop ? {
+if (desktop) store.inspectorTools = {
+  call: sessionAction, macDesktop, openTag: macDesktop ? openTag : null,
+  openDiffTool: macDesktop && !store.host && window.moomuxLocalSocket ? options => invoke("open_local_diff_tool", options) : null,
+  ...(macDesktop ? {
     plain: session => folds.config.projects?.[session.project]?.kind === "plain",
     hint: showHint, mergeRight: mergeRightAvailable, openMergeRight: session => openMergeRight(session),
     renderer: id => panes.get(id)?.rendererLabel,
     linkMenu: macMenu, onLinkMenuBounds: setMacMenuBounds,
-  } : {});
+  } : {}),
+};
 // Swift's installedMergeRightLink: the PR link, else the ticket's, when an installed app opens it.
 // The native side owns the check; keep its answer per tag pair so menus can stay synchronous.
 const mergeRightKnown = new Map();
@@ -547,7 +550,7 @@ function selectSession(id, { detailsOnly = false, autoAttach = true, explicit = 
     $("placeholder").hidden = !!store.pane;
     $("detach").hidden = !store.pane;
     if (store.pane) store.pane.hide(false);
-    $("pane-error").textContent = "";
+    store.paneError = "";
   }
   if (detailsOnly) closePane();
   store.selected = id;
@@ -600,7 +603,7 @@ function updateInspector(forceSummary = false) {
     $("manage").setAttribute("aria-label", label);
     $("manage").title = label;
   }
-  if (!desktopInspector) return;
+  if (!desktop) return;
   const session = store.snapshot.sessions?.find(s => s.id === store.selected);
   const attached = store.pane && panes.get(store.selected) === store.pane && session && !$("terminal").hidden;
   const info = $("terminal-info");
@@ -610,7 +613,8 @@ function updateInspector(forceSummary = false) {
   info.setAttribute("aria-expanded", String(!!infoInstance));
   $("detail").classList.toggle("attached-info", !!infoInstance);
   $("placeholder").hidden = !$("terminal").hidden && !infoInstance;
-  desktopInspector(!$("placeholder").hidden && session, store.snapshot.views[store.selected], store.online && !store.switching, forceSummary);
+  store.inspector = { session: !$("placeholder").hidden && session || null, view: store.snapshot.views[store.selected],
+    connected: store.online && !store.switching, force: forceSummary };
 }
 
 let refreshingWorkspace = false;
@@ -675,22 +679,10 @@ function updateDetailLinks(session) {
   const key = JSON.stringify([session?.id, ticket, pr, mergeRightLinks()]);
   if (detailLinkKey === key) return;
   detailLinkKey = key;
-  const link = (id, url, merge = false) => {
-    const anchor = $(id);
-    anchor.hidden = !url;
-    anchor.removeAttribute("href");
-    if (url) anchor.href = url;
-    anchor.onclick = event => {
-      event.preventDefault();
-      if (url && key === detailLinkKey) phoneTag.open(url, merge).catch(showNotice);
-    };
-  };
-  link("detail-ticket-link", ticket);
-  link("detail-pr-link", pr);
-  link("detail-merge-link", null);
-  $("detail-links").hidden = !ticket && !pr;
+  const open = (url, merge) => { if (key === detailLinkKey) phoneTag.open(url, merge).catch(showNotice); };
+  store.detailLinks = { ticket: ticket || "", pr: pr || "", merge: "", open };
   if (ticket || pr) Promise.resolve(phoneTag.mergeTarget(pr, ticket)).then(url => {
-    if (key === detailLinkKey && url && (url === ticket || url === pr)) link("detail-merge-link", url, true);
+    if (key === detailLinkKey && url && (url === ticket || url === pr)) store.detailLinks = { ...store.detailLinks, merge: url };
   }).catch(() => {});
 }
 
@@ -701,8 +693,7 @@ function updateDetailStatus(session, view) {
     JSON.stringify([store.host, session.id, view?.git_ok, view?.dirty, view?.unpushed]) : null;
   if (key === detailStatusKey) return;
   detailStatusKey = key;
-  const row = $("detail-change-status");
-  row.hidden = true;
+  store.detailStatus = { text: "", shown: false };
   if (!key) return;
   // Row taps can open a terminal in this same turn; only inspect a visible destination.
   queueMicrotask(async () => {
@@ -719,8 +710,7 @@ function updateDetailStatus(session, view) {
         files ? `${files} file${files === 1 ? "" : "s"} changed` : status.dirty && "uncommitted changes",
         commits ? `${commits} commit${commits === 1 ? "" : "s"} unpushed` : status.unpushed && "unpushed commits",
       ].filter(Boolean).join(", ");
-      row.querySelector("b").textContent = text || "clean";
-      row.hidden = !text && !status.ok;
+      store.detailStatus = { text: text || "clean", shown: !(!text && !status.ok) };
     } catch { /* Older cores may not provide worktree metadata. */ }
   });
 }
@@ -730,106 +720,21 @@ function details() {
   const session = (store.snapshot.sessions || []).find(s => s.id === store.selected);
   const view = store.snapshot.views[store.selected];
   updateInspector();
-  $("title").textContent = session?.name || (desktop ? "moomux" : "Workspace");
-  if (desktop && session) $("title").dataset.stateLabel = stateLabel(view);
-  else delete $("title").dataset.stateLabel;
   const saying = session && supportsLenses && (view?.quip || (phoneClient ? stateLabel(view) : ""));
-  $("selected-quip").hidden = !saying;
-  $("selected-quip").firstElementChild.textContent = saying || "";
-  $("selected-quip").title = saying || "";
-  $("heading").textContent = session?.name || (desktop ? "No session selected" : "Select a session");
-  const line = (label, text, parent = $("description")) => {
-    if (!phoneClient) return parent.append(document.createElement("br"), `${label}: ${text}`);
-    const row = document.createElement("span");
-    row.className = "context-row";
-    const name = document.createElement("span");
-    name.textContent = label;
-    const value = document.createElement("b");
-    value.textContent = text;
-    row.append(name, value);
-    parent.append(row);
-    return value;
-  };
-  if (phoneClient && session) {
-    $("description").replaceChildren();
-    const label = stateLabel(view);
-    line("State", label).prepend(stateIcon(knownState(view?.state), label));
-    if (view?.quip) line("Doing", view.quip);
-    line("Project", session.project);
-    line("Branch", session.branch || "");
-    line("Agent", session.agent || "claude");
-    // Which renderer draws this session's open terminal: Ghostty, or xterm.js with WebGL or DOM.
-    const drawing = panes.get(session.id)?.rendererLabel;
-    if (drawing) line("Terminal", drawing);
-    if (session.dangerous) {
-      const warning = document.createElement("strong");
-      warning.className = "permission-warning";
-      warning.textContent = "⚠ Permissions skipped";
-      $("description").append(warning);
-    }
-  } else {
-    $("description").textContent = session
-      ? `${session.project} · ${view?.label || view?.state || "Unknown status"}`
-      : desktop ? "" : "Choose a session to see its status and terminal.";
-    if (session?.branch) line("Branch", session.branch);
-  }
-  if (phoneClient) {
-    const prompt = session && (view?.prompt || session.prompt) || "";
-    const text = $("first-prompt-text");
-    // Replacing the text node on every Watch would interrupt selection to copy.
-    if (text.textContent !== prompt) text.textContent = prompt;
-    $("phone-first-prompt").hidden = !prompt;
-  }
-  const pr = session && view?.pr;
-  const prFields = phoneClient ? $("detail-pr-fields") : $("description");
-  if (phoneClient) {
-    $("detail-pr").hidden = !pr;
-    prFields.replaceChildren();
-  }
-  if (pr) {
-    if (!phoneClient) prFields.append(document.createElement("br"), "Pull Request");
-    // The same words as the Mac inspector's PR status, in Title Case.
-    const word = (value, names = {}) => names[value] || (value ? value[0] + value.slice(1).toLowerCase() : "Unknown");
-    line("State", word(pr.state), prFields);
-    line("Checks", checkWords[pr.ci] ? checkWords[pr.ci][0].toUpperCase() + checkWords[pr.ci].slice(1) : word(pr.ci), prFields);
-    line("Mergeable", word(pr.mergeable, { MERGEABLE: "Yes", CONFLICTING: "Conflicts" }), prFields);
-    if (pr.unresolved > 0) line("Unresolved", pr.unresolved, prFields);
-  }
   const parked = updateParkedPicker && session && store.online && !store.pane && view?.state === "parked";
-  $("attach").hidden = !session || (!canAttach(view) && !parked);
-  $("attach").disabled = !!parkedLaunch || store.switching;
-  if (phoneClient) {
-    const attach = $("attach");
-    const label = parked ? "Resume" : "Attach";
-    if (attach.textContent !== label) {
-      attach.textContent = label;
-      attach.setAttribute("aria-label", parked ? "Resume session" : "Attach terminal");
-    }
-  }
+  const attachHidden = !session || (!canAttach(view) && !parked);
+  const { changes, review } = phoneClient ? phoneGitActions(session) : {};
+  if (phoneClient && phoneTag) updateDetailLinks(store.online && !store.switching ? session : null);
+  if (phoneClient) updateDetailStatus(session, view);
+  store.detail = {
+    session, view, quip: saying || "", state: knownState(view?.state), stateLabel: stateLabel(view),
+    // Which renderer draws this session's open terminal: Ghostty, or xterm.js with WebGL or DOM.
+    drawing: session && panes.get(session.id)?.rendererLabel || "",
+    hint: session && createHints.get(session.id) || "", canAttach: canAttach(view),
+    attach: { hidden: attachHidden, disabled: !!parkedLaunch || store.switching, parked: !!parked },
+    phoneGit: { changes, review, busy: phoneClient && phoneRequest?.navigation === phoneNavigation },
+  };
   if (updateParkedPicker) updateParkedPicker(parked && !store.switching && !parkedLaunch ? session.id : null);
-  $("manage").hidden = !store.online || !session;
-  if (phoneClient) {
-    const { changes, review } = phoneGitActions(session);
-    const busy = phoneRequest?.navigation === phoneNavigation;
-    $("phone-git-actions").hidden = !session;
-    $("detail-review-hint").hidden = !session || canAttach(view);
-    if (phoneTag) updateDetailLinks(store.online && !store.switching ? session : null);
-    $("phone-detail-edits").hidden = !session || !store.online;
-    $("phone-detail-lifecycle").hidden = !session || !store.online;
-    $("detail-folder").lastElementChild.textContent = session?.folder || "None";
-    $("detail-pin").textContent = session?.pinned ? "Unpin" : "Pin to Top";
-    $("detail-protect").textContent = session?.protected ? "Unprotect" : "Protect from Deletion";
-    $("detail-delete").disabled = !!session?.protected;
-    updateDetailStatus(session, view);
-    $("detail-archive").textContent = session?.archived ? "Unarchive" : "Archive";
-    $("detail-park").disabled = !session || view?.state === "parked";
-    $("phone-changes").disabled = !changes || busy;
-    $("pane-changes").disabled = !changes || busy;
-    $("phone-review").disabled = !review || busy;
-  }
-  const hint = session && createHints.get(session.id);
-  $("create-hint").hidden = !hint;
-  $("create-hint-text").textContent = hint || "";
   // Projects are added on the computer; the phone's + stays off until one exists.
   $("new").disabled = !store.online || noPhoneProjects();
 }
@@ -1194,7 +1099,7 @@ function openPane(explicit = false, justLaunched = false) {
   phoneNavigation++;
   if (store.switching) return;
   closePane();
-  $("pane-error").textContent = "";
+  store.paneError = "";
   // getRandomValues is available even on WKWebView versions that do not
   // expose secure-context randomUUID() on a custom application URL scheme.
   const instance = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
@@ -1231,7 +1136,7 @@ function openPane(explicit = false, justLaunched = false) {
   const begin = (cols, rows) => !store.switching && invoke("attach", { request: {host: store.host, id, instance, cols, rows, native, explicit}, bytes, reconnected, streamNotice })
     .catch(error => {
       if (store.pane?.instance !== instance) return;
-      $("pane-error").textContent = String(error);
+      store.paneError = String(error);
       if (phoneClient) showNotice(String(error)); // The screen closes next; keep the reason.
     })
     .finally(() => {
@@ -1562,7 +1467,7 @@ async function launchParked(agent) {
   parkedLaunch = id;
   const current = () => store.selected === id && phoneNavigation === navigation && store.online && !store.switching &&
     !store.pane && !document.querySelector("dialog[open]") && store.snapshot.sessions.some(session => session.id === id);
-  $("pane-error").textContent = "";
+  store.paneError = "";
   details();
   try {
     const reply = await sessionAction(agent ? "StartFresh" : "EnsureTmux", agent ? {id, agent} : {id});
@@ -1571,7 +1476,7 @@ async function launchParked(agent) {
     else createHints.delete(id);
     openPane(true, true);
   } catch (error) {
-    if (current()) $("pane-error").textContent = agent && String(error).includes('unknown method "StartFresh"')
+    if (current()) store.paneError = agent && String(error).includes('unknown method "StartFresh"')
       ? "This core is too old to start a fresh conversation. Upgrade moomux on the selected computer." : String(error);
   } finally {
     parkedLaunch = null;
