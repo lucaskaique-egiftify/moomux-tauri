@@ -1,3 +1,5 @@
+import { createApp, reactive } from "vue";
+import SessionBatch from "./components/SessionBatch.vue";
 import "./mac-batch.css";
 import { confirmInDialog } from "./pilot-confirmation.js";
 
@@ -25,33 +27,23 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
   } else {
     document.getElementById("mac-workspace-menu")?.prepend(toggle);
   }
-  const bar = document.createElement("section");
-  bar.className = "mac-batch";
-  bar.setAttribute("aria-label", "Selected session actions");
-  bar.innerHTML = `<strong role="status"></strong><button type="button">Select merged or closed</button>
-    <div class="mac-batch-actions"></div>`;
-  list.before(bar);
-  const [count, finished, buttons] = bar.children;
-  if (phone) {
-    phone.filters.after(bar);
-    bar.className = "phone-selection-bar";
-    buttons.removeAttribute("class");
-    finished.textContent = "Merged or Closed";
-    count.className = "selection-count";
-  }
-  const dialog = document.createElement("dialog");
-  dialog.className = "mac-batch-confirm mac-compact-dialog";
-  dialog.dataset.action = "File";
-  dialog.setAttribute("aria-labelledby", "mac-batch-title");
-  dialog.innerHTML = `<h2 id="mac-batch-title"></h2><p>Choose a destination.</p><ul></ul>
-    <label>Folder <select></select></label><p role="alert"></p>
-    <div class="buttons"><button autofocus>Cancel</button><button>File</button></div>`;
-  const deleteShell = document.createElement("dialog");
-  deleteShell.className = "batch-delete-shell";
+  // The bar and both dialogs render from `view`. The bar sits in the sidebar and the dialogs under <body>.
+  const kinds = phone ? ["Delete"] : Object.keys(actions);
+  const view = reactive({ phone: !!phone, active: false, count: "", finishedDisabled: true, finishedTitle: "", buttons: [],
+    title: "", items: [], folders: [], folder: "", error: "", confirmDisabled: false, cancelDisabled: false });
+  const root = document.createElement("div");
+  createApp(SessionBatch, { view, on: {
+    finished: () => selectMerged(),
+    begin: kind => begin(kind),
+    cancel: () => dialog.close(),
+    confirm: () => { if (review && !view.confirmDisabled) execute(review); },
+    dialogCancel: event => { if (busy) event.preventDefault(); },
+    dialogClose: () => { review = null; if (!document.querySelector("dialog[open]")) hidePane(false); refresh(); },
+  } }).mount(root);
+  const [bar, dialog, deleteShell] = root.children;
+  if (phone) phone.filters.after(bar);
+  else list.before(bar);
   document.body.append(dialog, deleteShell);
-  const [title, , fileList, folderLabel, error] = dialog.children;
-  const folder = folderLabel.firstElementChild;
-  const [cancel, confirm] = dialog.querySelectorAll("button");
 
   const marked = new Map();
   let active = false, busy = false, review, anchor;
@@ -85,7 +77,7 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
     toggle.setAttribute("aria-label", phone ? "Select Sessions" : active ? "Finish selecting sessions" : "Select sessions");
     if (!phone) toggle.title = toggle.getAttribute("aria-label");
     toggle.setAttribute("aria-pressed", String(active));
-    bar.hidden = !active;
+    view.active = active;
     if (phone) {
       toggle.hidden = active;
       done.hidden = !active;
@@ -99,26 +91,28 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
     }
     const selection = targets();
     const protectedCount = selection.filter(s => s.protected).length;
-    count.textContent = `${selection.length} selected${protectedCount ? ` · ${protectedCount} protected` : ""}`;
+    view.count = `${selection.length} selected${protectedCount ? ` · ${protectedCount} protected` : ""}`;
     for (const row of list.querySelectorAll(".row[data-session-id]")) {
       row.setAttribute("aria-pressed", String(marked.has(row.dataset.sessionId)));
     }
-    for (const button of buttons.children) {
-      const kind = button.dataset.action;
+    view.buttons = kinds.map(kind => {
       const [, flag, offLabel] = actions[kind];
-      button.textContent = flag && selection.length && selection.every(s => s[flag]) ? offLabel : kind;
       const protectedNames = kind === "Delete" ? selection.filter(s => s.protected).map(s => s.name) : [];
-      button.title = protectedNames.length ? `Protected, will be skipped: ${protectedNames.join(", ")}` : "";
-      button.disabled = busy || !selection.length || (kind === "Delete" && protectedNames.length === selection.length) ||
-        (kind === "Park" && !selection.some(s => live(state().snapshot.views?.[s.id]?.state)));
+      const button = {
+        kind, label: flag && selection.length && selection.every(s => s[flag]) ? offLabel : kind,
+        title: protectedNames.length ? `Protected, will be skipped: ${protectedNames.join(", ")}` : "",
+        disabled: busy || !selection.length || (kind === "Delete" && protectedNames.length === selection.length) ||
+          (kind === "Park" && !selection.some(s => live(state().snapshot.views?.[s.id]?.state))),
+      };
       if (phone) {
         const eligible = selection.length - protectedCount;
-        button.textContent = `Delete (${eligible})`;
+        button.label = `Delete (${eligible})`;
         button.disabled = busy || !eligible;
       }
-    }
-    finished.disabled = busy || !finishedSessions(availableNow).length;
-    finished.title = "Select unprotected sessions with merged or closed pull requests, including archived sessions.";
+      return button;
+    });
+    view.finishedDisabled = busy || !finishedSessions(availableNow).length;
+    view.finishedTitle = "Select unprotected sessions with merged or closed pull requests, including archived sessions.";
     if (review && !busy && reviewing()) {
       try { review.sessions.forEach(s => check(review, s)); }
       catch (e) { invalidate(review, e.message); }
@@ -128,7 +122,7 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
   function invalidate(plan, message) {
     plan.invalid = message;
     if (plan.kind === "Delete") plan.update?.({error: message, disabled: true});
-    else { error.textContent = message; confirm.disabled = true; }
+    else { view.error = message; view.confirmDisabled = true; }
   }
   toggle.onclick = () => {
     if (busy) return;
@@ -148,10 +142,10 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
     anchor = state().selected;
     modeChanged?.();
   }
-  finished.onclick = () => {
+  function selectMerged() {
     for (const s of finishedSessions(available())) mark(s);
     refresh();
-  };
+  }
   // Command-click toggles and Shift-click extends from the anchor, as in a
   // Swift List selection. The first one starts the same Select mode, seeded
   // with the session that is open.
@@ -213,7 +207,7 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
   async function execute(plan) {
     if (busy || plan.invalid) return;
     busy = true;
-    if (dialog.open) confirm.disabled = cancel.disabled = true;
+    if (dialog.open) view.confirmDisabled = view.cancelDisabled = true;
     refresh();
     let completed = 0;
     try {
@@ -232,7 +226,7 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
           const s = check(plan, target);
           const args = {id: s.id};
           if (flag) args.on = plan.on;
-          if (plan.kind === "File") args.name = folder.value;
+          if (plan.kind === "File") args.name = view.folder;
           if (!(flag && !!s[flag] === plan.on) && !(plan.kind === "File" && (s.folder || "") === args.name))
             await call(method, args);
           marked.delete(s.id);
@@ -260,7 +254,7 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
       }
       if (dialog.open) invalidate(plan, message);
       else notice(message);
-    } finally { busy = false; cancel.disabled = false; refresh(); }
+    } finally { busy = false; view.cancelDisabled = false; refresh(); }
   }
   async function prepareDelete(plan, update) {
     const items = plan.sessions.map(s => ({label: `${s.project} · ${s.name}`, detail: "Checking…"}));
@@ -327,33 +321,20 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
       return;
     }
 
-    title.textContent = `File ${sessions.length} selected ${sessions.length === 1 ? "session" : "sessions"}?`;
-    error.textContent = "";
-    fileList.replaceChildren(...sessions.map(s => {
-      const item = document.createElement("li");
-      item.textContent = `${s.project} · ${s.name}`;
-      return item;
-    }));
+    view.title = `File ${sessions.length} selected ${sessions.length === 1 ? "session" : "sessions"}?`;
+    view.error = "";
+    view.items = sessions.map(s => `${s.project} · ${s.name}`);
     const names = new Set([...Object.keys(state().folders || {}), ...[...available().values()].map(s => s.folder).filter(Boolean)]);
-    folder.replaceChildren(new Option("None (top level)", ""), ...[...names].sort().map(n => new Option(n, n)));
-    confirm.disabled = false;
+    view.folders = [...names].sort();
+    view.folder = "";
+    view.confirmDisabled = false;
     hidePane(true);
     dialog.showModal();
     refresh();
   }
-  for (const kind of phone ? ["Delete"] : Object.keys(actions)) {
-    const button = document.createElement("button");
-    button.dataset.action = kind;
-    button.onclick = () => begin(kind);
-    buttons.append(button);
-  }
-  cancel.onclick = () => dialog.close();
-  confirm.onclick = () => { if (review && !confirm.disabled) execute(review); };
-  dialog.oncancel = event => { if (busy) event.preventDefault(); };
-  dialog.onclose = () => { review = null; if (!document.querySelector("dialog[open]")) hidePane(false); refresh(); };
   refresh();
   const shortcuts = { archive: "Archive", kill: "Park", delete: "Delete" };
-  const control = command => buttons.querySelector(`[data-action="${shortcuts[command]}"]:enabled`);
+  const control = command => view.buttons.find(button => button.kind === shortcuts[command] && !button.disabled);
   const flags = { pin: "pinned", protect: "protected", archive: "archived" };
   return {refresh, toggle: () => toggle.click(), get active() { return active; },
     pick, act: begin,
@@ -365,7 +346,7 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
     selectFinished() {
       if (busy || !finishedSessions(available()).length) return;
       startSelecting();
-      finished.onclick();
+      selectMerged();
     },
     get hasFinished() { return !busy && finishedSessions(available()).length > 0; },
     get canReorder() { return !busy && !reviewing(); },
@@ -377,6 +358,6 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
       return Object.fromEntries(Object.entries(flags).map(([command, flag]) =>
         [command, sessions.every(s => s[flag]) ? "off" : "on"]));
     },
-    runShortcut: command => control(command)?.click(),
+    runShortcut: command => { const button = control(command); if (button) begin(button.kind); },
     get canToggle() { return !toggle.disabled; }};
 }

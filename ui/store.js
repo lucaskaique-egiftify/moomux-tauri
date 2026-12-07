@@ -14,5 +14,6 @@ export const store = shallowReactive({
   pane: null,                                      // the attached terminal pane for `selected`
   showingPaneDetails: false,                       // the phone shows details over a live pane
   folderFirst: localStorage.getItem("folderFirst") === "true",
+  forms: shallowReactive({}),                      // installForms options plus the create and manage sheets' controllers, filled by forms.js and the sheets
   dispatch: null,                                  // sessionAction(method, args), set by app.js
 });

@@ -310,114 +310,8 @@
 </dialog>
 <div id="phone-computer-menu" popover></div>
 <div id="computers-root"></div>
-<dialog id="create-sheet" class="mac-compact-dialog" aria-labelledby="create-title">
-  <form id="create-form">
-    <h2 id="create-title">New session</h2>
-    <div class="create-body">
-      <p class="error" role="alert"></p>
-      <div class="create-group create-project">
-        <label><span id="create-project-label">Project</span><select name="Project" aria-labelledby="create-project-label" required></select></label>
-      </div>
-      <small id="create-project-help" hidden>Choose the project to start the session in.</small>
-      <div class="create-group">
-        <label><span class="prompt-caption">First prompt</span><textarea name="Prompt" rows="4" placeholder="What should the agent do?"></textarea></label>
-        <div class="prompt-tools">
-          <div class="prompt-pickers">
-            <button type="button" id="prompt-attach" aria-label="Attach" title="Attach" hidden>
-              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m8 15 8-8a2 2 0 1 0-3-3l-7 7a4 4 0 0 0 6 6L21 8"/></svg>
-            </button>
-            <button type="button" id="prompt-snippets" popovertarget="prompt-snippet-menu" aria-label="Snippets" aria-haspopup="menu" title="Snippets" hidden>
-              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 2-10 12h7l-1 8 10-13h-7z"/></svg>
-            </button>
-            <label>
-              <span>Attach files</span>
-              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m8 15 8-8a2 2 0 1 0-3-3l-7 7a4 4 0 0 0 6 6L21 8"/></svg>
-              <input type="file" id="files" multiple>
-            </label>
-          </div>
-          <div id="prompt-snippet-menu" popover></div>
-          <label class="agent-model-picker">
-            <span id="agent-choice-face" aria-hidden="true"></span>
-            <select name="Agent" aria-label="Agent and model"></select>
-          </label>
-          <button type="button" id="mac-agent-model" aria-haspopup="menu"
-            popovertarget="mac-agent-model-menu" hidden><span aria-hidden="true"></span></button>
-          <div id="mac-agent-model-menu" popover role="menu"></div>
-          <select name="Thinking" aria-label="Thinking"></select>
-        </div>
-        <label id="opencode-row" hidden>OpenCode agent<select name="OpenCodeAgent"></select></label>
-        <small id="opencode-note" role="status" hidden></small>
-        <label hidden id="permission"><input type="checkbox" name="Dangerous"> Skip permissions for this session</label>
-        <div id="upload-recovery" hidden>
-          <p id="upload-error" role="alert"></p>
-          <p id="upload-remaining"></p>
-          <button type="button" id="retry-upload">Retry upload</button>
-          <button type="button" id="skip-upload">Skip remaining files</button>
-        </div>
-      </div>
-      <div class="create-group">
-        <label>Name<input name="Name" placeholder="From branch or prompt"></label>
-        <fieldset id="branches"><legend>Branch</legend>
-          <label><span id="create-branch-label">Resume existing</span><input name="Branch" placeholder="Existing branch"></label>
-          <label>Base branch<input name="BaseBranch" placeholder="The repo’s default"></label>
-        </fieldset>
-      </div>
-      <div class="create-group">
-        <label>Ticket<input name="Ticket"></label>
-        <label><span id="create-pr-label">Pull request</span><input name="PR"></label>
-      </div>
-    </div>
-    <div class="buttons"><button type="button" data-close>Cancel</button><button id="submit-create">Create session</button></div>
-  </form>
-</dialog>
-<dialog id="manage-sheet" class="mac-compact-dialog" aria-labelledby="manage-title">
-  <div class="manage-grabber" aria-hidden="true"></div>
-  <div class="manage-header">
-    <h2 id="manage-title" tabindex="-1" autofocus></h2>
-  </div>
-  <div class="manage-content">
-    <div class="pane-actions manage-card" role="group" aria-label="Terminal">
-      <button id="pane-new" type="button" hidden>New Session</button>
-      <button id="pane-browser" type="button" hidden>Browser</button>
-      <button id="pane-attach-files" type="button" hidden>Attach Files</button>
-      <button id="pane-details" type="button" hidden>Details</button>
-      <button id="pane-detach" type="button" aria-description="The tmux session keeps running." hidden>Detach from tmux</button>
-      <label id="manage-size" hidden><span id="phone-size-label">Text Size</span> <select id="phone-terminal-size" aria-labelledby="phone-size-label"></select></label>
-    </div>
-    <form id="session-fields">
-      <label>Name<input name="name" required></label>
-      <label>Folder<input name="folder" placeholder="Top level"></label>
-      <label>Ticket<input name="ticket"></label><label>Pull request<input name="pr"></label>
-      <button>Save changes</button>
-    </form>
-    <div class="buttons wrap">
-      <div class="manage-card" role="group" aria-label="Links">
-        <button id="phone-ticket-link" hidden>Ticket</button><button id="phone-pr-link" hidden>Pull Request</button>
-        <button id="phone-merge-link" hidden>Open in MergeRight</button>
-      </div>
-      <div class="manage-card" role="group" aria-label="Manage session">
-        <button id="organize" hidden><span class="action-label">Organize…</span><span class="manage-folder" aria-hidden="true" hidden></span></button>
-        <button id="pin"><span class="action-label"></span></button>
-        <button id="manage-protect" hidden><span class="action-label"></span></button>
-        <button id="archive"><span class="action-label"></span></button>
-        <button id="edit-session" hidden><span class="action-label">Edit…</span></button>
-        <button id="edit-tags" hidden><span class="action-label">Tags…</span></button>
-      </div>
-      <div class="manage-card manage-destructive" role="group" aria-label="Stop or delete session">
-        <button id="park"><span class="action-label"></span></button>
-        <button id="delete"><span class="action-label">Delete Session…</span></button>
-      </div>
-      <div class="manage-card" role="group" aria-label="More Tools">
-        <p class="manage-extra-heading" aria-hidden="true">More Tools</p>
-        <button id="review">Review in tmux</button><button id="changes">View Changes</button>
-        <button id="pane-computer" type="button" hidden>Choose Computer</button>
-        <label id="manage-reader" hidden><input id="terminal-screen-reader" type="checkbox"><span>Screen Reader Mode for Web Terminals</span></label>
-      </div>
-    </div>
-    <p class="error" role="alert"></p>
-  </div>
-  <button data-close type="button">Close</button>
-</dialog>
+<CreateSheet />
+<ManageSheet />
 <dialog id="edit-session-sheet" class="mac-compact-dialog" aria-labelledby="edit-session-title">
   <form id="apple-session-fields">
     <h2 id="edit-session-title"></h2>
@@ -454,11 +348,6 @@
   </form>
   <p id="folder-error" class="error" role="alert"></p><button id="folder-close">Close</button>
 </dialog>
-<dialog id="action-confirmation" class="mac-compact-dialog" aria-labelledby="action-title" aria-describedby="action-status">
-  <h2 id="action-title"></h2><p id="action-status" role="status"></p>
-  <p class="error" role="alert"></p>
-  <div class="buttons"><button id="cancel-action" autofocus>Cancel</button></div>
-</dialog>
 <dialog id="diff-sheet" class="mac-compact-dialog" aria-label="Changes">
   <header id="diff-heading">
     <button id="diff-back" aria-label="Back to changed files" hidden>‹ Changes</button>
@@ -486,6 +375,8 @@
 </template>
 
 <script setup>
+import CreateSheet from "./components/CreateSheet.vue";
+import ManageSheet from "./components/ManageSheet.vue";
 // Native <template> elements hold inert markup in .content; v-html fills that, plain children would not.
 const aboutFrame = '<iframe title="Version and acknowledgements" sandbox src="about.html"></iframe>';
 const terminalKeys = `
