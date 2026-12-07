@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gotoStoredApp, launchBrowser } from "./ui-browser.mjs";
+import { emulateMacMenuKeys, gotoStoredApp, launchBrowser } from "./ui-browser.mjs";
 import { demoBrowserFixture } from "./ui-demo-browser.mjs";
 
 // A real repository has more than one page of history (the Mac returns 40 per page).
@@ -58,4 +58,59 @@ test("Load older commits scrolls the new rows into view, page after page", async
   assert.equal(await inView(80), true, "the first row after 80 commits is visible");
   await more.waitFor({ state: "hidden" });
   assert.equal(await dialog.locator(".changes-commit").count(), 100);
+});
+
+test("Mac History compares two commits with ⌘- or ⇧-click, oldest first, and a plain click leaves", async t => {
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ userAgent: "Macintosh", colorScheme: "light", viewport: { width: 1260, height: 800 } });
+  await page.addInitScript(({ fixture, history, patch }) => {
+    window.moomuxDesktop = window.moomuxLocalSocket = window.moomuxSandboxed = true;
+    window.reads = [];
+    window.__TAURI__ = { core: { Channel: class {}, async invoke(method, args) {
+      if (method === "watch") args.snapshots.onmessage(fixture);
+      if (["watch", "attach"].includes(method)) return new Promise(() => {});
+      if (method === "take_pairing_links") return [];
+      if (method !== "local_changes") return {};
+      const request = args.request;
+      reads.push(request);
+      if (request.kind === "working") return { ok: true, patch: "" };
+      if (request.kind === "commit") return { ok: true, patch: "", base_commit: history[0].hash, revision: request.hash };
+      if (request.kind === "range") return { ok: true, patch, base_commit: request.from, revision: request.to };
+      return { commits: history.slice(0, 10), more: false, basis: "History", head: history[0].hash, unpushed_base: null };
+    } } };
+  }, { fixture: demoBrowserFixture({ desktop: true }), history, patch: `diff --git a/notes.md b/notes.md
+--- a/notes.md
++++ b/notes.md
+@@ -1 +1 @@
+-before the range
++after the range
+` });
+  await emulateMacMenuKeys(page);
+  await gotoStoredApp(page, { csp: true });
+  page.setDefaultTimeout(5000);
+  await page.locator('#sessions .row[data-session-id="0"]').click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Changes", exact: true });
+  await dialog.getByRole("button", { name: "History", exact: true }).click();
+  const row = n => dialog.getByRole("button", { name: new RegExp(`Commit number ${n}\\b`) });
+  await row(2).click();
+  await row(6).click({ modifiers: ["Meta"] });
+  await dialog.locator(".changes-file", { hasText: "notes.md" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => reads.at(-1)), { kind: "range", from: history[6].hash, to: history[2].hash });
+  await dialog.getByText("after the range").waitFor();
+  await dialog.locator("[data-basis]").getByText(`Comparing ${history[6].hash.slice(0, 10)} to ${history[2].hash.slice(0, 10)}`).waitFor();
+  assert.equal(await dialog.locator("[data-compared]").count(), 2);
+  // Shift-click another commit swaps the second one; the first stays the anchor.
+  await row(4).click({ modifiers: ["Shift"] });
+  await dialog.locator("[data-basis]").getByText(`Comparing ${history[4].hash.slice(0, 10)} to ${history[2].hash.slice(0, 10)}`).waitFor();
+  if (process.env.DESKTOP_CHANGES_CAPTURE) await page.screenshot({ path: ".build/mac-compare.png" });
+  await dialog.getByRole("button", { name: "Clear comparison" }).click();
+  await dialog.locator("[data-basis]").getByText("History", { exact: true }).waitFor();
+  assert.equal(await dialog.locator("[data-compared]").count(), 0);
+  assert.deepEqual(await page.evaluate(() => reads.at(-1)), { kind: "commit", hash: history[2].hash });
+  await row(6).click({ modifiers: ["Meta"] });
+  await row(3).click();
+  assert.deepEqual(await page.evaluate(() => reads.at(-1)), { kind: "commit", hash: history[3].hash });
+  assert.equal(await dialog.locator("[data-compared]").count(), 0);
 });

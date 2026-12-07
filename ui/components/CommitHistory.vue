@@ -8,6 +8,7 @@ const props = defineProps({
   commits: { type: Array, default: () => [] },
   graph: Boolean,           // draw the branch graph (History only)
   selected: String,         // the selected commit's hash
+  compared: { type: Array, default: () => [] },   // the two hashes being compared
   detail: Object,           // the selected commit, or null
   message: String,
 });
@@ -34,7 +35,8 @@ const metadata = computed(() => {
   <div class="changes-history-columns" aria-hidden="true"><span>Commit</span><span>Author</span><span>Age</span></div>
   <div data-commits class="changes-list" @keydown="emit('keydown', $event)">
     <button v-for="(commit, i) in commits" :key="commit.hash" class="changes-commit" :data-hash="commit.hash"
-      :aria-current="String(commit.hash === selected)" @click="emit('choose', commit)">
+      :aria-current="String(commit.hash === selected || compared.includes(commit.hash))" :data-compared="compared.includes(commit.hash) ? '' : null"
+      @mousedown="$event.shiftKey && $event.preventDefault()" @click="emit('choose', commit, $event)">
       <span class="changes-commit-description">
         <svg v-if="graph && drawings[i]" :width="drawings[i].width" :height="graphRowHeight" :viewBox="`0 0 ${drawings[i].width} ${graphRowHeight}`"
           aria-hidden="true" class="changes-commit-graph">

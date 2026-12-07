@@ -113,6 +113,17 @@
   text-overflow: ellipsis;
 }
 
+#phone-diff-compare {
+  min-height: 44px;
+  margin: 4px 0 8px;
+  font: inherit;
+  font-size: .88em;
+}
+
+#phone-diff-commits button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--phone-tint, LinkText) 13%, Canvas);
+}
+
 #phone-diff-older {
   min-height: 44px;
   margin-top: 8px;

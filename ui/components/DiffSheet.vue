@@ -56,6 +56,8 @@ const statusText = ref("");
 const statusError = ref(false);
 const basis = ref("");
 const commitRows = shallowRef([]);
+const comparing = ref(false);      // History: tap two commits to see what changed between them
+const picked = shallowRef(null);   // the first commit tapped while comparing
 const commitMessage = ref("");
 const olderHidden = ref(true);
 const refreshDisabled = ref(false);
@@ -105,7 +107,7 @@ const compareHidden = computed(() => !showSources.value || source.value === "com
 const title = computed(() => {
   if (!phone.value) return "Changes";
   if (reading.value && selected.value) return basename(selected.value);
-  if (commit.value) return "Commit";
+  if (commit.value) return commit.value.range ? "Compare" : "Commit";
   if (source.value === "comparison" && legacy.value) return target.value.name;
   return source.value === "comparison" ? sourceTitles.comparison : "Changes";
 });
@@ -113,6 +115,9 @@ const backText = computed(() => {
   if (commit.value && !reading.value) return [`‹ ${sourceTitles[source.value]}`, "Back to commits"];
   return route.value === "list" ? ["‹ Back", "Back from changes"] : ["‹ Changes", "Back to changed files"];
 });
+const basisText = computed(() => !comparing.value ? basis.value : picked.value ? "Choose the second commit." : "Choose two commits to compare.");
+const commitLine = computed(() => commit.value?.range ? commit.value.range.map(info => info.hash.slice(0, 12)).join(" to ") :
+  commit.value ? [commit.value.hash.slice(0, 12), commit.value.author, commitAge(commit.value.timestamp)].filter(Boolean).join(" · ") : "");
 const whitespaceHidden = computed(() => phone.value ? !reading.value : !hasCode.value);
 const statusHidden = computed(() => !statusText.value || (reading.value && !statusError.value));
 const reviewTop = () => reading.value || modern.value
@@ -521,6 +526,7 @@ function showCommits(data) {
 }
 
 function chooseSource(next) {
+  if (source.value !== next) stopComparing();
   const changed = source.value !== next || commit.value;
   source.value = next;
   if (next && next !== "comparison") {
@@ -591,6 +597,24 @@ function loadSources(wanted) {
   });
 }
 
+function stopComparing() {
+  comparing.value = false;
+  picked.value = null;
+}
+
+// Commits list newest first, so the later row is the older commit.
+function tapCommit(info) {
+  if (!comparing.value) return chooseCommit(info);
+  if (!picked.value) picked.value = info;
+  else if (picked.value.hash === info.hash) picked.value = null;
+  else {
+    const rows = commitRows.value;
+    const range = rows.indexOf(info) > rows.indexOf(picked.value) ? [info, picked.value] : [picked.value, info];
+    picked.value = null;
+    chooseCommit({ hash: range[1].hash, subject: "Changes between two commits", range });
+  }
+}
+
 function chooseCommit(info) {
   commit.value = info;
   listPosition = { scroll: dialog.value.scrollTop, hash: info.hash };
@@ -605,13 +629,16 @@ function chooseCommit(info) {
 
 function loadCommit() {
   setStatus("Loading commit…");
-  run(() => readChanges(target.value.id, { kind: "commit", hash: commit.value.hash }), data => {
+  const range = commit.value.range;
+  run(() => readChanges(target.value.id, range ? { kind: "range", from: range[0].hash, to: range[1].hash } :
+    { kind: "commit", hash: commit.value.hash }), data => {
     setStatus("");
     return showPatch(data);
   });
 }
 
 async function leave() {
+  if (!commit.value && comparing.value) return stopComparing();
   if (!commit.value) return dismiss();
   invalidate();
   commit.value = undefined;
@@ -691,6 +718,7 @@ function open(session, snapshot, focus) {
   wrap.value = readDiffPreferences().wrap;
   hideWhitespace.value = localStorage.getItem("hidesWhitespaceChanges") === "true";
   source.value = commit.value = listPosition = undefined;
+  stopComparing();
   legacyComparison = false;
   generation.value = connection();
   sourceData.clear();
@@ -815,9 +843,11 @@ onMounted(() => {
       :aria-pressed="String(kind === source)" @click="pickSource(kind)">{{ sourceLabels[kind] }}</button>
   </nav>
   <section id="phone-diff-history" aria-label="Commits" :hidden="!inCommitList">
-    <p id="phone-diff-basis">{{ basis }}</p>
+    <p id="phone-diff-basis">{{ basisText }}</p>
+    <button id="phone-diff-compare" type="button" :hidden="!commitRows.length" @click="comparing ? stopComparing() : (comparing = true)">{{ comparing ? "Cancel compare" : "Compare commits" }}</button>
     <div id="phone-diff-commits" ref="commitsEl">
-      <button v-for="info in commitRows" :key="info.hash" type="button" :data-hash="info.hash" @click="chooseCommit(info)">
+      <button v-for="info in commitRows" :key="info.hash" type="button" :data-hash="info.hash"
+        :aria-pressed="comparing ? String(picked?.hash === info.hash) : null" @click="tapCommit(info)">
         <strong>{{ info.subject || "(No subject)" }}</strong>
         <small><span v-if="info.author" class="phone-commit-author">{{ info.author }}</span><span v-if="commitAge(info.timestamp)">{{ info.author ? ` · ${commitAge(info.timestamp)}` : commitAge(info.timestamp) }}</span></small>
       </button>
@@ -826,7 +856,7 @@ onMounted(() => {
   </section>
   <section id="phone-diff-commit" aria-labelledby="phone-diff-subject" :hidden="reading || !commit">
     <h3 id="phone-diff-subject" ref="subjectEl" tabindex="-1">{{ commit?.subject || "(No subject)" }}</h3>
-    <p id="phone-diff-author">{{ commit ? [commit.hash.slice(0, 12), commit.author, commitAge(commit.timestamp)].filter(Boolean).join(" · ") : "" }}</p>
+    <p id="phone-diff-author">{{ commitLine }}</p>
     <p id="phone-diff-message">{{ commitMessage }}</p>
   </section>
   <p id="phone-diff-status" role="status" :data-reader-status="statusError ? '' : null" :hidden="statusHidden">{{ statusText }}</p>

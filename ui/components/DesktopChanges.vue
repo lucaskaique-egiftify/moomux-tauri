@@ -51,6 +51,7 @@ const commitRows = shallowRef([]);
 const showGraph = ref(false);
 const commitsShown = ref(false);
 const selectedCommit = shallowRef(null);
+const compared = shallowRef([]);   // the two commits being compared, old then new
 const commitMessage = ref("");
 const moreHidden = ref(true);
 const moreDisabled = ref(false);
@@ -85,6 +86,7 @@ const collapseOverrides = new WeakSet();
 let session, readLocal, readChanges, activeChange, highlightsSyntax = true, readContext, lastResult;
 let request = 0, patchRequest = 0, commits, unavailableSources = "", settleCommit, viewer, reader;
 let sourceData = new Map();
+let anchorCommit = null;   // the commit a ⌘- or ⇧-click compares against
 
 const keys = Object.fromEntries([
   ["find-open", "F", "Find"], ["find-next", "G", "Next match"], ["find-prev", "Shift+G", "Previous match"],
@@ -523,6 +525,8 @@ const resetHistory = graph => {
   showGraph.value = graph;
   commitRows.value = [];
   selectedCommit.value = null;
+  compared.value = [];
+  anchorCommit = null;
   commitMessage.value = "";
   const list = dialog.value.querySelector("[data-commits]");
   if (list) list.scrollTop = 0;
@@ -541,7 +545,9 @@ async function positionHistory(hash) {
 }
 
 async function selectCommit(commit, prefer) {
-  selectedCommit.value = commit;
+  selectedCommit.value = anchorCommit = commit;
+  compared.value = [];
+  basis.value = sourceData.get(source.value)?.basis ?? "";
   commitMessage.value = "";
   nextTick(() => { const detail = dialog.value.querySelector("[data-commit-detail]"); if (detail) detail.scrollTop = 0; });
   files.value = [];
@@ -554,6 +560,34 @@ async function selectCommit(commit, prefer) {
       commitMessage.value = result.message || "";
       showResult(result, prefer);
     }
+  } catch (error) {
+    if (dialog.value.open && token === patchRequest) showFiles(undefined, String(error));
+  }
+}
+
+// ⌘- or ⇧-click a second commit to see what changed between the two. The list runs
+// newest first, so the later row is the older commit.
+function chooseCommit(commit, event) {
+  if (!(event?.metaKey || event?.ctrlKey || event?.shiftKey) || !anchorCommit || commit.hash === anchorCommit.hash) {
+    return selectCommit(commit);
+  }
+  const rows = commitRows.value;
+  const [older, newer] = rows.indexOf(commit) > rows.indexOf(anchorCommit) ? [commit, anchorCommit] : [anchorCommit, commit];
+  return compareCommits(older, newer);
+}
+
+async function compareCommits(older, newer) {
+  selectedCommit.value = null;
+  compared.value = [older.hash, newer.hash];
+  commitMessage.value = "";
+  files.value = [];
+  setStatus(unavailableSources);
+  basis.value = `Comparing ${older.hash.slice(0, 10)} to ${newer.hash.slice(0, 10)}, oldest first. Click a commit to go back.`;
+  showFiles(undefined, "Loading comparison…");
+  const token = ++patchRequest;
+  try {
+    const result = await readChanges(session.id, { kind: "range", from: older.hash, to: newer.hash });
+    if (dialog.value.open && token === patchRequest) showResult(result);
   } catch (error) {
     if (dialog.value.open && token === patchRequest) showFiles(undefined, String(error));
   }
@@ -634,7 +668,7 @@ function showSource(next, { preferFile, preferCommit, empty } = {}) {
 async function loadSources(keepSelection) {
   const previous = keepSelection ? source.value : null;
   const preferFile = keepSelection ? selectedFile.value?.path : undefined;
-  const preferCommit = keepSelection ? selectedCommit.value?.hash : undefined;
+  const preferCommit = keepSelection ? (selectedCommit.value ?? anchorCommit)?.hash : undefined;
   const loaded = commits?.length ?? 0;
   const dlg = dialog.value;
   refreshDisabled.value = true;
@@ -775,12 +809,13 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
         :aria-pressed="String(source === kind)" :autofocus="kind === 'working' ? true : null" @click="pickSource(kind)">{{ sourceLabels[kind] }}</button>
     </nav>
     <p data-basis>{{ basis }}</p>
+    <button data-clear-compare type="button" :hidden="!compared.length" @click="selectCommit(anchorCommit)">Clear comparison</button>
     <p data-status role="status">{{ status }}</p>
   </div>
   <div ref="body" class="changes-body">
     <section id="changes-commit-list" data-commit-section class="changes-history" aria-label="Commits" :hidden="!commitsShown">
-      <CommitHistory :commits="commitRows" :graph="showGraph" :selected="selectedCommit?.hash" :detail="selectedCommit" :message="commitMessage"
-        @choose="selectCommit($event)" @keydown="onListKey($event, 'commits')">
+      <CommitHistory :commits="commitRows" :graph="showGraph" :selected="selectedCommit?.hash" :compared="compared" :detail="selectedCommit" :message="commitMessage"
+        @choose="chooseCommit" @keydown="onListKey($event, 'commits')">
         <button data-more :hidden="moreHidden" :disabled="moreDisabled" @click="loadMore">Load older commits</button>
       </CommitHistory>
     </section>

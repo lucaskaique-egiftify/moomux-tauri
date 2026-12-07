@@ -54,7 +54,7 @@ A Mac connected to a remote computer loses the same local-only features as Windo
 | Release notes heading | "Mac" | Same: "Moomux" (#27) | Same (#27) | |
 | Notifications when a session needs input | Yes, click selects it | Same (`attention.rs`, notification plugin). A click selects only while the toast is on screen, not once it is in the Action Center. Checked on a Windows Server 2025 runner | Same (click needs a notification server that reports the default action). Checked in an Ubuntu 24.04 VM with dunst | Posted banners are not withdrawn when a session stops waiting (the plugin cannot remove them on desktop) |
 | Waiting count and menu | Dock badge, menu bar item | Same: tray icon, menu of waiting sessions, count in the tooltip, and a taskbar overlay icon with the count ("9+" above nine; drawn in `waiting_menu.rs`, cleared at zero). Checked on a Windows Server 2025 runner | Same: tray icon and menu, count beside the icon (no tooltip on Ubuntu), launcher badge on Unity only. Checked in an Ubuntu 24.04 VM | |
-| Changes dialog | Working tree, Unpushed and History on local and remote computers; older remote cores show a single comparison | Same (#35, core v0.6.125) | Same | |
+| Changes dialog | Working tree, Unpushed and History on local and remote computers; older remote cores show a single comparison. ⌘- or ⇧-click a second commit to compare two commits (local computer now; a remote computer needs the core's `range` request, see Plan) | Same (#35, core v0.6.125) | Same | |
 | Terminal renderer | xterm.js; Ghostty opt-in | xterm.js | xterm.js | Decision: Ghostty stays on the Mac and iPhone, opt-in |
 | Local terminal attach | Own tmux client, core stream as fallback (#24) | N/A | Same (#31) | Ubuntu checked in an Ubuntu 24.04 VM (check I) |
 | Diff tool, folder picker, pair a phone | Yes, on the local core | N/A | Diff tool, pairing and folder picker (dialog plugin): Same | Ubuntu folder picker checked in an Ubuntu 24.04 VM (check I) |
@@ -87,7 +87,7 @@ A Mac connected to a remote computer loses the same local-only features as Windo
 | File previews | Full-screen reader for plain files; Quick Look for native document previews | Same reader for plain files and terminal images; PDFs open in a viewer | |
 | Keyboard, key bar, Paste | Yes | Same | |
 | Settings > Projects: rename and setup scripts | Edit form, with core v0.6.130. Older cores hide both | Same | |
-| Changes | Working tree, Unpushed and History with core v0.6.125 or newer. Compare branch shows the single comparison available on older cores. | Same | |
+| Changes | Working tree, Unpushed and History with core v0.6.125 or newer. Compare branch shows the single comparison available on older cores. Compare commits (History) reads two picked commits through the core's `Changes` `range` request. | Same | Blocked on the core, which lives outside this repo: it must serve `Changes` with `{kind:"range", from, to}` (validate both hashes, order old to new, run `git diff from to` through the same patch limit as `commit`, reply with `base_commit`=from and `revision`=to). Size: S, about 40 lines plus one test, mirroring `range_patch` in `src-tauri/src/desktop_changes.rs`. Until then a phone shows the core's error under the sheet title |
 | Pinch zoom, pairing, sessions, drawers, appearance, release notes, back navigation | Yes | Same | |
 | Pairing: QR scan, moomux:// links, first-run scan | Yes | Same: one shared `listenForPairing`, with only the scanner and link bridges native | |
 

@@ -142,6 +142,9 @@ async function openPhone(t, platform, { legacy = false, cleanAhead = false, many
         case "commit":
           if (request.hash !== revision) throw Error("Commit unavailable.");
           return { ok: true, patch: historyPatch, truncated: false, revision, base_commit: base, message: commitMessage };
+        case "range":
+          if (![request.from, request.to].every(hash => /^[0-9a-f]{40}$/.test(hash))) throw Error("Invalid commit ID.");
+          return { ok: true, patch: historyPatch, truncated: false, base_commit: request.from, revision: request.to };
         case "context":
           if (request.path !== guide || request.old_path !== guide || request.base !== base) throw Error("Context unavailable.");
           return { before: fileBefore, after: request.revision === revision ? fileAfter : workingBytes };
@@ -342,6 +345,50 @@ for (const platform of Object.keys(phones)) {
     await sheet.waitFor({ state: "hidden" });
     assert.ok(await focused(actions));
     assert.deepEqual(await reads(), fileReads);
+  });
+}
+
+for (const platform of Object.keys(phones)) {
+  test(`${platform}: Compare commits reads the changes between two commits, oldest first`, async t => {
+    const { page, sheet, button, open, reads } = await openPhone(t, platform);
+    await open();
+    await button("History").tap();
+    await button("Compare commits").tap();
+    await sheet.getByText("Choose two commits to compare.", { exact: true }).waitFor();
+    // Tap the newer commit first: the request still goes old to new.
+    await sheet.getByRole("button", { name: /Add a printable route map/ }).tap();
+    await sheet.getByText("Choose the second commit.", { exact: true }).waitFor();
+    if (platform === "ios") { await page.emulateMedia({ colorScheme: "light" }); await capture(page, "ios-picking"); }
+    await sheet.getByRole("button", { name: /Check the bus timetable/ }).tap();
+    await button(fileRow(guide)).waitFor();
+    assert.deepEqual((await reads()).at(-1), changes({ kind: "range", from: recent[4].hash, to: recent[0].hash }));
+    await sheet.getByText(`${recent[4].hash.slice(0, 12)} to ${recent[0].hash.slice(0, 12)}`).waitFor();
+    await page.emulateMedia({ colorScheme: "light" });
+    await capture(page, `${platform}-compare`);
+    // Back returns to the list, still comparing; Back again leaves the mode and a tap opens one commit.
+    await button("Back to commits").tap();
+    await button("Cancel compare").waitFor();
+    await button("Back from changes").tap();
+    await button("Compare commits").waitFor();
+    await sheet.getByRole("button", { name: /Fix the trailhead coordinates/ }).tap();
+    await sheet.getByRole("heading", { name: "Fix the trailhead coordinates" }).waitFor();
+    assert.equal((await reads()).at(-1).args.request.kind, "commit");
+  });
+}
+
+for (const platform of Object.keys(phones)) {
+  test(`${platform}: Compare branch from History shows the branch comparison, not a commit list`, async t => {
+    const { page, sheet, button, open } = await openPhone(t, platform);
+    await open();
+    await button("History").tap();
+    await sheet.getByRole("button", { name: /Add a printable route map/ }).waitFor();
+    await button("More").tap();
+    await button("Compare branch").tap();
+    await button(fileRow(comparisonFile)).waitFor();
+    await sheet.getByRole("heading", { name: "Compare branch", exact: true }).waitFor();
+    assert.equal(await sheet.getByRole("button", { name: /Add a printable route map/ }).isVisible(), false);
+    assert.equal(await button(fileRow(workingFile)).count(), 0);
+    assert.equal(await sheet.locator('[data-phone-source][aria-pressed="true"]').count(), 0);
   });
 }
 
