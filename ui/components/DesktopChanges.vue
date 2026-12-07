@@ -584,9 +584,12 @@ async function loadMore(event) {
     addCommits(result.commits);
     moreHidden.value = !result.more;
     const first = result.commits[0];
-    if (hadFocus && moreHidden.value && first) {
+    if (first) {
+      // The list scrolls and the button sits below it, so without this the new rows land off screen and the click looks dead.
       await nextTick();
-      dialog.value.querySelector(`[data-commits] [data-hash="${CSS.escape(first.hash)}"]`)?.focus({ preventScroll: true });
+      const row = dialog.value.querySelector(`[data-commits] [data-hash="${CSS.escape(first.hash)}"]`);
+      row?.scrollIntoView({ block: "start" });
+      if (hadFocus && moreHidden.value) row?.focus({ preventScroll: true });
     }
   } catch (error) {
     if (dialog.value.open && token === request) setStatus(String(error));

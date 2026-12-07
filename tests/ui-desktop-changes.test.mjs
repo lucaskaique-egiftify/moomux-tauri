@@ -449,7 +449,8 @@ test("desktop review streams file diffs and reveals verified working-tree and co
   assert.equal(await commitList.locator(".changes-commit").first().getAttribute("aria-current"), "true");
   await dialog.getByRole("button", { name: "Load older commits" }).click();
   await commitList.locator(".changes-commit").last().getByText("Add transport configuration").waitFor();
-  assert.equal(await commitScroll(), 0);
+  // The older page scrolls into view, so the click is not silent.
+  assert.ok(await commitScroll() > 0);
   await dragDivider(historyDivider, 0, newHeight - 90);
   if (process.env.DESKTOP_CHANGES_CAPTURE) {
     await page.evaluate(transportPatch => pendingCommit.at(-1)({
