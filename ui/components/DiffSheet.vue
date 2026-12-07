@@ -684,7 +684,9 @@ function pickSource(kind) {
 
 function compare() {
   menu.value.hidePopover();
-  if (source.value !== "comparison" && !pending) {
+  if (source.value !== "comparison") {
+    // A source still loading must not swallow the choice or replace the comparison later.
+    invalidate();
     legacyComparison = false;
     loadComparison();
     back.value.focus({ preventScroll: true });

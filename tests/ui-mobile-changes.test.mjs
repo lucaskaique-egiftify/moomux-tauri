@@ -392,6 +392,25 @@ for (const platform of Object.keys(phones)) {
   });
 }
 
+for (const platform of Object.keys(phones)) {
+  test(`${platform}: Compare branch chosen while History is still loading opens the comparison`, async t => {
+    const { page, sheet, button, open } = await openPhone(t, platform);
+    await page.evaluate(() => { changesCore.holdSource = "history"; });
+    await open();
+    await button(fileRow(workingFile)).waitFor();
+    await button("More").tap();
+    await button("Compare branch").tap();
+    await button(fileRow(comparisonFile)).waitFor();
+    await sheet.getByRole("heading", { name: "Compare branch", exact: true }).waitFor();
+    // The late History read must not replace the comparison.
+    await page.evaluate(() => changesCore.releaseSource());
+    await page.waitForFunction(() => !document.querySelector("#diff-refresh").disabled);
+    await button(fileRow(comparisonFile)).waitFor();
+    assert.equal(await button(fileRow(workingFile)).count(), 0);
+    await sheet.getByRole("heading", { name: "Compare branch", exact: true }).waitFor();
+  });
+}
+
 test("iPhone starts on Unpushed when clean and ahead and refresh restores a newly available source", async t => {
   const { page, sheet, open, reads } = await openPhone(t, "ios", { cleanAhead: true });
   const sources = sheet.getByRole("navigation", { name: "Review source" });
