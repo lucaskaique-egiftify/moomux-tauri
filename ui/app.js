@@ -16,7 +16,7 @@ import { mountRecentMessages } from "./screens/recent-messages-entry.js";
 import { installForms } from "./forms.js";
 import "./mac-settings.css";
 import "./mac-sidebar-filters.css";
-import { installDesktopChanges } from "./desktop-changes.js";
+import "./desktop-changes.css";
 import { autofocusNewSession, installDesktopSettings, mergeRightLinks } from "./mac-settings.js";
 import "./mac-projects.css";
 import "./mac-project-drag.css";
@@ -2231,13 +2231,16 @@ const { phoneChanges, openFile, openTerminalFile, showTerminalFile, askDelete, a
   notice: showNotice, alert: showAlert,
 });
 if (desktop) {
-  const openChanges = installDesktopChanges($,
-    !store.host && window.moomuxLocalSocket ? (id, request) => invoke("local_changes", { id, request }) : null,
-    sessionAction, hidden => store.pane?.hide?.(hidden), store.activeComputer, () => store.online ? watchDisconnects : null, openFile);
+  // DesktopChanges.vue reads these when it opens.
+  store.forms.desktopChanges = {
+    readLocal: !store.host && window.moomuxLocalSocket ? (id, request) => invoke("local_changes", { id, request }) : null,
+    connection: () => store.online ? watchDisconnects : null,
+    computer: store.activeComputer,
+  };
   $("desktop-changes-open").onclick = () => {
     const session = store.snapshot.sessions?.find(s => s.id === store.selected);
     if (store.online && !store.switching && hasChanges(session)) {
-      openChanges(session);
+      store.forms.desktopChangesSheet.open(session);
     }
   };
 }

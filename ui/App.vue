@@ -34,6 +34,7 @@
 <OrganizeSheet />
 <FolderControls />
 <DiffSheet />
+<DesktopChanges />
 <FileSheet />
 </template>
 
@@ -41,6 +42,7 @@
 import CreateSheet from "./components/CreateSheet.vue";
 import ManageSheet from "./components/ManageSheet.vue";
 import DiffSheet from "./components/DiffSheet.vue";
+import DesktopChanges from "./components/DesktopChanges.vue";
 import FileSheet from "./components/FileSheet.vue";
 import SessionEditSheet from "./components/SessionEditSheet.vue";
 import OrganizeSheet from "./components/OrganizeSheet.vue";
