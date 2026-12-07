@@ -20,7 +20,7 @@ import "./mac-projects.css";
 import "./mac-project-drag.css";
 import "./session-state.css";
 import "./phone-settings.css";
-import { android, desktop, macDesktop, phoneClient } from "./platform.js";
+import { android, desktop, macDesktop, phoneClient, phoneListToolbar } from "./platform.js";
 import { phoneUsesGhostty } from "./phone-settings.js";
 import { installKeybar } from "./keybar.js";
 import { savedPhoneTerminalSize, phoneTerminalFont, installPhoneTerminalSize } from "./phone-terminal-size.js";
@@ -64,8 +64,6 @@ import { installPhoneSelection } from "./phone-selection.js";
 import { installMacXtermSwipe } from "./mac-xterm-swipe.js";
 import "./mac-toolbar.css";
 import { busy, showSidebar, toggleSidebar } from "./mac-toolbar.js";
-import { mountToolbarRefresh } from "glass-controls";
-import { installParkedAttach } from "./parked-attach.js";
 import { installSessionBatch } from "./session-batch.js";
 import { installPullRefresh } from "./phone-pull-refresh.js";
 import { normalizeHost } from "./host.js";
@@ -161,11 +159,9 @@ const iosClient = ios && !desktop;
 const swiftImport = macDesktop || iosClient
   ? importSwiftSettings(invoke).then(changed => { if (changed) location.reload(); return changed; }, () => false)
   : Promise.resolve(false);
-const updateParkedPicker = (desktop || phoneClient) &&
-  installParkedAttach($("attach"), sessionAction, launchParked, phoneClient);
+const supportsParked = desktop || phoneClient;
 const nativePhone = iosClient && !!window.moomuxPhoneRefresh;
 const phoneGhosttyBridge = nativePhone && window.webkit?.messageHandlers?.moomuxPhoneGhostty;
-const phoneListToolbar = android || (iosClient && /iPhone|iPod/.test(navigator.userAgent));
 const terminalReader = $("terminal-screen-reader");
 if (desktop || phoneClient) {
   // xterm changes its IME/input handling in screen reader mode. Keep ordinary
@@ -696,7 +692,7 @@ function details() {
   const view = store.snapshot.views[store.selected];
   updateInspector();
   const saying = session && supportsLenses && (view?.quip || (phoneClient ? stateLabel(view) : ""));
-  const parked = updateParkedPicker && session && store.online && !store.pane && view?.state === "parked";
+  const parked = supportsParked && session && store.online && !store.pane && view?.state === "parked";
   const attachHidden = !session || (!canAttach(view) && !parked);
   const { changes, review } = phoneClient ? phoneGitActions(session) : {};
   if (phoneClient && phoneTag) updateDetailLinks(store.online && !store.switching ? session : null);
@@ -709,7 +705,7 @@ function details() {
     attach: { hidden: attachHidden, disabled: !!parkedLaunch || store.switching, parked: !!parked },
     phoneGit: { changes, review, busy: phoneClient && phoneRequest?.navigation === phoneNavigation },
   };
-  if (updateParkedPicker) updateParkedPicker(parked && !store.switching && !parkedLaunch ? session.id : null);
+  if (supportsParked) store.parkedPicker = parked && !store.switching && !parkedLaunch ? session.id : null;
   // The Mac Actions button sits in the sidebar toolbar (Sidebar.vue), outside DetailPane's binding.
   if (desktop) $("manage").hidden = !store.online || !session;
   // Projects are added on the computer; the phone's + stays off until one exists.
@@ -720,22 +716,12 @@ function noPhoneProjects() {
 }
 
 function draw() {
-  const connection = $("phone-connection");
-  if (connection) {
+  if (phoneListToolbar) {
     const state = store.online && !store.snapshot.err ? "Connected" : watchDisconnects || store.online ? "Connection issue" : "Connecting";
-    const healthy = state === "Connected";
-    const aside = connection.closest("aside");
-    if (connection.getAttribute("aria-label") !== state) {
-      // Connecting shows a spinner; its name stays in aria-label.
-      connection.textContent = state === "Connecting" ? "" : "⚠ Connection issue";
-      connection.classList.toggle("connecting", state === "Connecting");
-      // Connecting is said once, by the pill; a connection issue opens the status for its details.
-      aside.classList.toggle("show-status", state === "Connection issue");
-    }
-    if (healthy && document.activeElement === connection) $("computer").focus();
-    connection.hidden = healthy;
-    connection.setAttribute("aria-label", state);
-    connection.setAttribute("aria-expanded", String(aside.classList.contains("show-status")));
+    // Connecting is said once, by the pill; a connection issue opens the status for its details.
+    if (store.connection !== state) store.statusShown = state === "Connection issue";
+    if (state === "Connected" && document.activeElement === $("phone-connection")) $("computer").focus();
+    store.connection = state;
   }
   details();
   const query = store.search.trim().toLowerCase();
@@ -843,7 +829,7 @@ async function watch() {
       store.online = false;
       updateUsage(null);
       watchDisconnects++;
-      $("status").textContent = `${computerLabel(store.activeComputer)} · Could not load sessions: ${next.err}`;
+      store.status = { text: `${computerLabel(store.activeComputer)} · Could not load sessions: ${next.err}` };
       draw();
       return;
     }
@@ -888,7 +874,7 @@ async function watch() {
     updateUsage(null);
     watchDisconnects++;
     const hint = phoneClient && iphoneConnectionHint(error, computerName(store.activeComputer), answered);
-    $("status").textContent = hint || `${computerLabel(store.activeComputer)} disconnected · ${error}`;
+    store.status = { text: hint || `${computerLabel(store.activeComputer)} disconnected · ${error}` };
     draw();
     watchRetry = setTimeout(() => { watchRetry = 0; watch(); }, 2000);
   }
@@ -908,11 +894,8 @@ document.addEventListener("visibilitychange", () => {
 });
 
 function showSessionCount() {
-  const computer = document.createElement("span");
-  computer.textContent = `${computerLabel(store.activeComputer)} · `;
-  if (!store.snapshot.err) computer.className = "connection-host";
-  $("status").replaceChildren(computer, `${(store.snapshot.sessions || []).length} sessions`);
-  if (store.snapshot.err) $("status").append(` · ${store.snapshot.err}`);
+  const { err, sessions = [] } = store.snapshot;
+  store.status = { host: `${computerLabel(store.activeComputer)} · `, link: !err, text: `${sessions.length} sessions${err ? ` · ${err}` : ""}` };
 }
 
 function closePane() {
@@ -1325,7 +1308,7 @@ if (macDesktop) window.moomuxGhosttyDrop = (instance, op, name, base64, epoch) =
 
 async function launchParked(agent) {
   const id = store.selected, navigation = phoneNavigation;
-  if (!updateParkedPicker || parkedLaunch || store.pane || !store.online || store.switching || store.snapshot.views[id]?.state !== "parked") return;
+  if (!supportsParked || parkedLaunch || store.pane || !store.online || store.switching || store.snapshot.views[id]?.state !== "parked") return;
   parkedLaunch = id;
   const current = () => store.selected === id && phoneNavigation === navigation && store.online && !store.switching &&
     !store.pane && !document.querySelector("dialog[open]") && store.snapshot.sessions.some(session => session.id === id);
@@ -1346,7 +1329,7 @@ async function launchParked(agent) {
   }
 }
 $("attach").onclick = () => store.showingPaneDetails ? $("back").click() :
-  updateParkedPicker && store.snapshot.views[store.selected]?.state === "parked" ? launchParked() : openPane(true);
+  supportsParked && store.snapshot.views[store.selected]?.state === "parked" ? launchParked() : openPane(true);
 const renderer = $("renderer");
 const supportsGhostty = macDesktop && !!window.webkit?.messageHandlers?.moomuxGhostty;
 if (supportsGhostty) {
@@ -1488,39 +1471,9 @@ function readComputers() {
 }
 const computers = readComputers();
 if (phoneListToolbar) {
-  const computerTitle = document.createElement("span");
-  computerTitle.id = "phone-computer-title";
-  $("computer").replaceChildren(computerTitle);
-  const aside = $("sessions").closest("aside");
-  aside.classList.add("phone-list");
-  const header = $("computer").parentElement;
-  const menu = document.createElement("button");
-  menu.setAttribute("aria-label", "List options");
-  const options = document.createElement("div");
-  options.id = "phone-list-options";
-  options.popover = "auto";
-  options.setAttribute("role", "group");
-  options.setAttribute("aria-label", "List options");
-  options.addEventListener("beforetoggle", event => {
-    if (event.newState === "open")
-      options.style.setProperty("--phone-list-menu-top", `${menu.getBoundingClientRect().bottom}px`);
-  });
-  const recent = $("recent-messages");
-  options.append($("lens-control"), $("archived").parentElement, recent, $("about"));
-  recent.addEventListener("click", () => {
-    options.hidePopover();
-    menu.focus();
-  });
-  const folderProjects = $("folder-projects");
-  const folderProjectsLabel = folderProjects.closest("label");
-  folderProjectsLabel.replaceChildren(folderProjects, " Projects in Folders");
-  options.querySelector("#lens-control").after(folderProjectsLabel);
+  const menu = $("phone-list-menu"), options = $("phone-list-options");
   store.phoneGhostty = !!phoneGhosttyBridge;
-  aside.classList.toggle("hide-project-emoji", localStorage.getItem("showProjectEmoji") !== "true");
   const settings = $("settings");
-  settings.textContent = "Settings…";
-  settings.hidden = false;
-  options.querySelector("#about").before(settings);
   const usageAgents = $("usage-agent-settings");
   usageAgents.hidden = false;
   let settingsFromUsage = false;
@@ -1539,73 +1492,16 @@ if (phoneListToolbar) {
     focusCreatedSession();
   });
   $("about-sheet").addEventListener("close", () => menu.focus());
-  menu.popoverTargetElement = options;
-  const notes = $("phone-notes");
-  aside.querySelector("footer").after($("core-update"));
-  notes.append(aside.querySelector(".release-notes"));
-  const showNotes = document.createElement("button");
-  showNotes.textContent = "What’s New";
-  showNotes.setAttribute("aria-haspopup", "dialog");
-  showNotes.onclick = () => {
-    options.hidePopover();
-    // Asked for from the menu, so show the notes rather than a closed summary.
-    for (const panel of notes.querySelectorAll("details")) panel.open = true;
-    notes.showModal();
-  };
-  notes.onclose = () => menu.focus();
-  options.querySelector("#about").before(showNotes);
-  // The Mac workspace menu's order: Settings…, What’s New, Recent Messages…, About….
-  showNotes.after(recent);
-  options.addEventListener("change", () => { options.hidePopover(); menu.focus(); });
-  header.prepend(menu);
-  const trailing = document.createElement("div");
-  trailing.className = "phone-trailing";
-  const connection = document.createElement("button");
-  connection.id = "phone-connection";
-  connection.className = "connecting";
-  connection.setAttribute("aria-label", "Connecting");
-  connection.setAttribute("aria-describedby", "status");
-  connection.setAttribute("aria-controls", "status");
-  connection.setAttribute("aria-expanded", "false");
-  connection.onclick = () => {
-    const expanded = aside.classList.toggle("show-status");
-    connection.setAttribute("aria-expanded", String(expanded));
-  };
-  const usage = $("agent-usage");
-  trailing.append(usage);
-  header.append($("computer"), trailing, options);
-  header.after(connection, $("status").parentElement);
-  $("new").textContent = "+";
-  $("search").placeholder = "Search names";
-  aside.append($("search").parentElement);
-  const filters = $("search").parentElement;
-  filters.append($("new"));
-  phoneBatch = installSessionBatch({list: $("sessions"), phone: {options, menu, filters, trailing},
+  $("phone-notes").onclose = () => menu.focus();
+  phoneBatch = installSessionBatch({list: $("sessions"), phone: {options, menu},
     state: () => ({online: store.online && !store.switching && !store.snapshot.err, snapshot: store.snapshot}),
     call: sessionAction, notice: showNotice, hidePane: hidden => store.pane?.hide?.(hidden)
   });
-  const refreshSlot = document.createElement("span");
-  recent.before(refreshSlot);
-  mountToolbarRefresh(refreshSlot, {
-    id: "phone-refresh", label: "Refresh Sessions", "aria-label": "Refresh Sessions", onClick: refreshWorkspace,
-  });
   installPullRefresh($("sessions"), refreshWorkspace, () => refreshingWorkspace);
-  // A visible sign that Archived Only is on; the Mac tints its toolbar button instead.
-  const archivedChip = document.createElement("button");
-  archivedChip.id = "phone-archived-chip";
-  archivedChip.textContent = "Archived ✕";
-  archivedChip.setAttribute("aria-label", "Archived Only is on. Turn off");
-  archivedChip.onclick = () => {
-    // Toggle quietly: a bubbling change would close the list options and focus its menu button.
-    store.archived = false;
-    $("search").focus();
-  };
-  watchStore(() => store.archived, on => { archivedChip.hidden = !on; }, { immediate: true, flush: "sync" });
-  $("sessions").before(archivedChip);
   updatePhoneComputerTitle();
 }
 function updatePhoneComputerTitle() {
-  if (phoneListToolbar) $("phone-computer-title").textContent = store.activeComputer ? computerName(store.activeComputer) : "Computers";
+  if (phoneListToolbar) store.computerTitle = store.activeComputer ? computerName(store.activeComputer) : "Computers";
 }
 function syncPhoneRefreshHosts() {
   if (iosClient && window.moomuxPhoneRefresh) {
@@ -1615,6 +1511,7 @@ function syncPhoneRefreshHosts() {
 }
 syncPhoneRefreshHosts();
 store.computerName = computerName;
+store.launchParked = launchParked;
 store.deviceDefaults = { autofocusNewSession, mergeRightLinks };
 function computerName(target) {
   return localStorage.getItem(`computer-nickname:${target}`) || localStorage.getItem(`computer-name:${target}`) || target;
@@ -1750,8 +1647,6 @@ if (phoneListToolbar) {
   const menu = $("phone-computer-menu");
   const back = window.moomuxAndroidRowMenuBack;
   let unmount;
-  trigger.popoverTargetElement = menu;
-  trigger.setAttribute("aria-haspopup", "menu");
   menu.addEventListener("beforetoggle", event => {
     if (event.newState === "open") {
       if (store.switching) event.preventDefault();
@@ -1907,7 +1802,6 @@ function sessionAction(method, args) {
   return work;
 }
 function showNotice(message, options) { notices.show(message, options); }
-$("recent-messages").hidden = !desktop && !phoneListToolbar;
 $("recent-messages").onclick = notices.open;
 let pendingCreatedId, attachWhenLive;
 const openDesktopSettings = desktop ? installDesktopSettings({
@@ -1983,11 +1877,11 @@ async function start() {
       await invoke("switch_computer", {host: store.host, restoring: true});
       watch();
     } catch (error) {
-      $("status").textContent = `Could not open computer: ${error}`;
+      store.status = { text: `Could not open computer: ${error}` };
       await chooseComputer();
     }
   } else {
-    $("status").textContent = "Choose a computer to connect.";
+    store.status = { text: "Choose a computer to connect." };
     await chooseComputer();
   }
   if (iosClient && window.moomuxPhoneRefresh) phoneNotices = installPhoneNotices();

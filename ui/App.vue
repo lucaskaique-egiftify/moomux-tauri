@@ -10,9 +10,11 @@
 <MacToolbar v-if="desktop" />
 <main>
   <Sidebar />
-  <dialog id="select-sheet" aria-labelledby="select-sheet-title"><h2 id="select-sheet-title"></h2><div class="select-sheet-list"></div></dialog>
+  <SelectSheet />
   <dialog id="phone-notes" aria-labelledby="phone-notes-title">
+    <DrawerGrabber />
     <header><h2 id="phone-notes-title">What’s New</h2><form method="dialog"><button data-close>Done</button></form></header>
+    <ReleaseNotes v-if="phoneListToolbar" />
   </dialog>
   <MacNotesSheet v-if="desktop" />
   <AboutSheet />
@@ -43,7 +45,10 @@ import FileSheet from "./components/FileSheet.vue";
 import SessionEditSheet from "./components/SessionEditSheet.vue";
 import OrganizeSheet from "./components/OrganizeSheet.vue";
 import FolderControls from "./components/FolderControls.vue";
-import { desktop, macDesktop, phoneClient } from "./platform.js";
+import { desktop, macDesktop, phoneClient, phoneListToolbar } from "./platform.js";
+import DrawerGrabber from "./components/DrawerGrabber.vue";
+import ReleaseNotes from "./components/ReleaseNotes.vue";
+import SelectSheet from "./components/SelectSheet.vue";
 import { layout } from "./mac-toolbar.js";
 import MacToolbar from "./components/MacToolbar.vue";
 import Sidebar from "./components/Sidebar.vue";

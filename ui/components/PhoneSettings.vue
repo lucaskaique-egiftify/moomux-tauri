@@ -1,4 +1,5 @@
 <script setup>
+import DrawerGrabber from "./DrawerGrabber.vue";
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { store } from "../store.js";
 import { agentLabel } from "../labels.js";
@@ -54,7 +55,7 @@ function device(key, on) {
 }
 function setEmoji() {
   device("showProjectEmoji", emoji.value);
-  document.getElementById("sessions").closest("aside").classList.toggle("hide-project-emoji", !emoji.value);
+  store.phoneEmoji = emoji.value;
 }
 
 function setPage(next, agent) {
@@ -181,6 +182,7 @@ watch(connected, () => {
 
 <template>
 <dialog id="phone-settings" ref="sheet" aria-labelledby="phone-settings-title" @close="generation++">
+  <DrawerGrabber />
   <header>
     <button id="phone-settings-back" ref="backButton" :hidden="backHidden()" @click="goBack">Back</button>
     <h2 id="phone-settings-title">{{ title }}</h2>

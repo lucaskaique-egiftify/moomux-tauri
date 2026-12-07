@@ -1,14 +1,7 @@
+// The divider element is rendered by Sidebar.vue; this adds the pointer and keyboard resizing.
 export function installSidebarResize(sidebar) {
   const main = sidebar.parentElement;
-  const grip = document.createElement("div");
-  grip.className = "sidebar-divider";
-  grip.tabIndex = 0;
-  grip.setAttribute("role", "separator");
-  grip.setAttribute("aria-label", "Session sidebar width");
-  grip.setAttribute("aria-orientation", "vertical");
-  grip.setAttribute("aria-controls", "sessions");
-  grip.setAttribute("aria-valuemin", "240");
-  sidebar.append(grip);
+  const grip = sidebar.querySelector(".sidebar-divider");
 
   let preferred, drag;
   const right = () => document.documentElement.classList.contains("sidebar-right");

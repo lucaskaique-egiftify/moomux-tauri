@@ -1,6 +1,6 @@
 import "./phone-drawer.css";
 
-// iOS-style drawers for the phone's list and panel sheets: a grab handle, a
+// iOS-style drawers for the phone's list and panel sheets: a grab handle (DrawerGrabber.vue), a
 // drag down from the top area to dismiss, and a tap on the dimmed backdrop.
 // Closing goes through a cancelable "cancel" event first, so a sheet that
 // refuses to close mid-save (preventDefault in oncancel) stays open.
@@ -26,10 +26,6 @@ export function installPhoneDrawers(byId = id => document.getElementById(id)) {
     // Drag down and the backdrop already close a drawer, so its Done/Close
     // button is hidden on touch. VoiceOver and a hardware keyboard keep it.
     for (const button of sheet.querySelectorAll("button[data-close]")) button.classList.add("drawer-close");
-    const grabber = document.createElement("div");
-    grabber.className = "drawer-grabber";
-    grabber.setAttribute("aria-hidden", "true");
-    sheet.prepend(grabber);
     sheet.addEventListener("close", () => { sheet.style.translate = ""; });
     // The backdrop is part of the dialog for hit testing; outside its box means the dimmed area.
     sheet.addEventListener("click", e => {

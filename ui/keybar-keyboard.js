@@ -1,13 +1,8 @@
-import { setKeybarIcon } from "./keybar-icons.js";
-
 // UIKit swaps the terminal's inputView. On the web, inputmode is the
 // soft-keyboard hint that leaves the xterm textarea focused and writable.
-export function installKeyboardToggle(row, terminal, modifiers, capturePane, closePad) {
-  const button = document.createElement("button");
-  button.dataset.key = "Keyboard";
-  button.title = "Tap to hide or show the keyboard. Double-tap or press Shift+Enter to send Return.";
-  button.setAttribute("aria-keyshortcuts", "Shift+Enter");
-  row.append(button);
+// The button is TerminalKeys.vue's; `ui.keyboardHidden` picks its icon and name.
+export function installKeyboardToggle(bar, terminal, modifiers, capturePane, closePad, ui) {
+  const button = bar.querySelector('[data-key="Keyboard"]');
   const textarea = terminal.textarea;
   const originalMode = textarea.getAttribute("inputmode");
   // `hidden` is our inputmode switch. `dismissed` is the system keyboard being
@@ -17,9 +12,7 @@ export function installKeyboardToggle(row, terminal, modifiers, capturePane, clo
   // Only Android resizes the window for its keyboard; iOS keeps it and shrinks the visual viewport.
   const android = /Android/.test(navigator.userAgent);
   function label() {
-    const show = hidden || dismissed;
-    setKeybarIcon(button, "Keyboard", show);
-    button.setAttribute("aria-label", show ? "Show Keyboard" : "Hide Keyboard");
+    ui.keyboardHidden = hidden || dismissed;
   }
   label();
   const onResize = () => {

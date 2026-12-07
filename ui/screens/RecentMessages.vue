@@ -1,4 +1,5 @@
 <script setup>
+import DrawerGrabber from "../components/DrawerGrabber.vue";
 import { onBeforeUnmount, ref } from "vue";
 
 const { getPane } = defineProps({ getPane: { type: Function, required: true } });
@@ -69,6 +70,7 @@ defineExpose({ show, open, syncPane });
 <template>
   <output id="notice" role="status" :hidden="!toast" :data-native-notice="nativeNotice ? '' : null">{{ toast }}</output>
   <dialog id="notice-history" ref="dialog" class="mac-compact-dialog" aria-labelledby="notice-history-title" @close="close">
+    <DrawerGrabber />
     <h2 id="notice-history-title">Recent Messages</h2>
     <template v-if="historyOpen">
       <p v-if="!history.length" class="notice-history-empty">No messages yet.</p>

@@ -1,4 +1,5 @@
 <script setup>
+import DrawerGrabber from "../components/DrawerGrabber.vue";
 import { computed, nextTick, ref, shallowRef } from "vue";
 
 const { policy, service } = defineProps({
@@ -209,6 +210,7 @@ defineExpose({ update, setBusy, open, close, scan, offerPairing, hasAddress: () 
   <dialog id="chooser" ref="chooser" class="mac-compact-dialog" aria-labelledby="computers-title"
     :data-phone-page="page" :aria-busy="busy || undefined"
     @cancel="event => { if (locked()) event.preventDefault(); }" @close="onChooserClose">
+    <DrawerGrabber />
     <div class="computers-content">
       <h2 id="computers-title">{{ adding ? "Add computer" : "Computers" }}</h2>
       <h3 class="phone-section-title saved-heading" :hidden="adding || !computers.length">Saved computers</h3>

@@ -1,18 +1,19 @@
 <template>
 <dialog id="manage-sheet" ref="dialog" class="mac-compact-dialog" aria-labelledby="manage-title"
   @cancel="onCancel" @close="onClose">
+  <DrawerGrabber />
   <div class="manage-grabber" aria-hidden="true"></div>
   <div class="manage-header">
     <h2 id="manage-title" tabindex="-1" autofocus>{{ ui.title }}</h2>
   </div>
   <div class="manage-content" ref="content">
     <div class="pane-actions manage-card" role="group" aria-label="Terminal">
-      <button id="pane-new" type="button" :disabled="mutating" hidden @click="f.openCreate(managed.id)">New Session</button>
-      <button id="pane-browser" type="button" :disabled="mutating" hidden>Browser</button>
-      <button id="pane-attach-files" type="button" :disabled="mutating" hidden>Attach Files</button>
-      <button id="pane-details" type="button" :disabled="mutating" hidden>Details</button>
-      <button id="pane-detach" type="button" :disabled="mutating" aria-description="The tmux session keeps running." hidden>Detach from tmux</button>
-      <label id="manage-size" hidden><span id="phone-size-label">Text Size</span> <select id="phone-terminal-size" :disabled="mutating" aria-labelledby="phone-size-label"></select></label>
+      <button id="pane-new" type="button" :disabled="mutating" hidden @click="f.openCreate(managed.id)"><ManageIcon name="pane-new" />New Session</button>
+      <button id="pane-browser" type="button" :disabled="mutating" hidden><ManageIcon name="pane-browser" />Browser</button>
+      <button id="pane-attach-files" type="button" :disabled="mutating" hidden><ManageIcon name="pane-attach-files" />Attach Files</button>
+      <button id="pane-details" type="button" :disabled="mutating" hidden><ManageIcon name="pane-details" />Details</button>
+      <button id="pane-detach" type="button" :disabled="mutating" aria-description="The tmux session keeps running." hidden><ManageIcon name="pane-detach" />Detach from tmux</button>
+      <label id="manage-size" hidden><ManageIcon name="manage-size" /><span id="phone-size-label">Text Size</span> <select id="phone-terminal-size" :disabled="mutating" aria-labelledby="phone-size-label"></select></label>
     </div>
     <form id="session-fields" ref="editForm" :hidden="!!f.sessionEdit" @submit.prevent="saveEdit">
       <label>Name<input name="name" v-model="edit.name" :disabled="mutating" required></label>
@@ -22,27 +23,27 @@
     </form>
     <div class="buttons wrap">
       <div class="manage-card" role="group" aria-label="Links">
-        <button id="phone-ticket-link" :hidden="ui.ticket.hidden" :disabled="mutating || ui.ticket.disabled" :title="ui.ticket.title" @click="openTag('ticket')">Ticket</button><button id="phone-pr-link" :hidden="ui.pr.hidden" :disabled="mutating || ui.pr.disabled" :title="ui.pr.title" @click="openTag('pr')">Pull Request</button>
-        <button id="phone-merge-link" :hidden="ui.mergeHidden" :disabled="mutating" :title="ui.mergeTitle" @click="openMerge">Open in MergeRight</button>
+        <button id="phone-ticket-link" :hidden="ui.ticket.hidden" :disabled="mutating || ui.ticket.disabled" :title="ui.ticket.title" @click="openTag('ticket')"><ManageIcon name="phone-ticket-link" />Ticket</button><button id="phone-pr-link" :hidden="ui.pr.hidden" :disabled="mutating || ui.pr.disabled" :title="ui.pr.title" @click="openTag('pr')"><ManageIcon name="phone-pr-link" />Pull Request</button>
+        <button id="phone-merge-link" :hidden="ui.mergeHidden" :disabled="mutating" :title="ui.mergeTitle" @click="openMerge"><ManageIcon name="phone-merge-link" />Open in MergeRight</button>
       </div>
       <div class="manage-card" role="group" aria-label="Manage session">
         <button id="organize" :hidden="!f.organization" :disabled="mutating || ui.disabled.organize"
-          :aria-description="ui.terminal && ui.folder ? `Current folder: ${ui.folder}` : null" @click="organize"><span class="action-label">{{ ui.terminal ? "Folder" : "Organize…" }}</span><span class="manage-folder" aria-hidden="true" :hidden="!ui.terminal">{{ ui.folder }}</span></button>
-        <button id="pin" :disabled="mutating || ui.disabled.pin" @click="toggle('pin', 'SetSessionPinned', 'pinned')"><span class="action-label">{{ flag("pinned") ? "Unpin" : "Pin to Top" }}</span></button>
-        <button id="manage-protect" :hidden="!ui.terminal" :disabled="mutating || ui.disabled['manage-protect']" @click="toggle('manage-protect', 'SetSessionProtected', 'protected')"><span class="action-label">{{ flag("protected") ? "Unprotect" : "Protect from Deletion" }}</span></button>
-        <button id="archive" :disabled="mutating || ui.disabled.archive" @click="toggle('archive', 'SetSessionArchived', 'archived')"><span class="action-label">{{ flag("archived") ? "Unarchive" : "Archive" }}</span></button>
-        <button id="edit-session" :hidden="!f.sessionEdit" :disabled="mutating || ui.disabled['edit-session']" @click="editSession(false)"><span class="action-label">{{ f.desktop ? "Edit Session…" : "Rename…" }}</span></button>
-        <button id="edit-tags" :hidden="!f.sessionEdit" :disabled="mutating || ui.disabled['edit-tags']" @click="editSession(true)"><span class="action-label">Tags…</span></button>
+          :aria-description="ui.terminal && ui.folder ? `Current folder: ${ui.folder}` : null" @click="organize"><ManageIcon name="organize" /><span class="action-label">{{ ui.terminal ? "Folder" : "Organize…" }}</span><span class="manage-folder" aria-hidden="true" :hidden="!ui.terminal">{{ ui.folder }}</span></button>
+        <button id="pin" :disabled="mutating || ui.disabled.pin" @click="toggle('pin', 'SetSessionPinned', 'pinned')"><ManageIcon name="pin" /><span class="action-label">{{ flag("pinned") ? "Unpin" : "Pin to Top" }}</span></button>
+        <button id="manage-protect" :hidden="!ui.terminal" :disabled="mutating || ui.disabled['manage-protect']" @click="toggle('manage-protect', 'SetSessionProtected', 'protected')"><ManageIcon name="manage-protect" /><span class="action-label">{{ flag("protected") ? "Unprotect" : "Protect from Deletion" }}</span></button>
+        <button id="archive" :disabled="mutating || ui.disabled.archive" @click="toggle('archive', 'SetSessionArchived', 'archived')"><ManageIcon name="archive" /><span class="action-label">{{ flag("archived") ? "Unarchive" : "Archive" }}</span></button>
+        <button id="edit-session" :hidden="!f.sessionEdit" :disabled="mutating || ui.disabled['edit-session']" @click="editSession(false)"><ManageIcon name="edit-session" /><span class="action-label">{{ f.desktop ? "Edit Session…" : "Rename…" }}</span></button>
+        <button id="edit-tags" :hidden="!f.sessionEdit" :disabled="mutating || ui.disabled['edit-tags']" @click="editSession(true)"><ManageIcon name="edit-tags" /><span class="action-label">Tags…</span></button>
       </div>
       <div class="manage-card manage-destructive" role="group" aria-label="Stop or delete session">
-        <button id="park" :disabled="mutating || ui.disabled.park" @click="park"><span class="action-label">{{ ui.parkLabel }}</span></button>
-        <button id="delete" :disabled="mutating || ui.disabled.delete" @click="deleteClick"><span class="action-label">Delete Session…</span></button>
+        <button id="park" :disabled="mutating || ui.disabled.park" @click="park"><ManageIcon name="park" /><span class="action-label">{{ ui.parkLabel }}</span></button>
+        <button id="delete" :disabled="mutating || ui.disabled.delete" @click="deleteClick"><ManageIcon name="delete" /><span class="action-label">Delete Session…</span></button>
       </div>
       <div class="manage-card" role="group" aria-label="More Tools">
         <p class="manage-extra-heading" aria-hidden="true">More Tools</p>
-        <button id="review" :disabled="mutating || ui.disabled.review" @click="review">Review in tmux</button><button id="changes" :disabled="mutating || ui.disabled.changes" @click="changes">View Changes</button>
-        <button id="pane-computer" type="button" :disabled="mutating" hidden>Choose Computer</button>
-        <label id="manage-reader" hidden><input id="terminal-screen-reader" type="checkbox" :disabled="mutating"><span>Screen Reader Mode for Web Terminals</span></label>
+        <button id="review" :disabled="mutating || ui.disabled.review" @click="review"><ManageIcon name="review" />Review in tmux</button><button id="changes" :disabled="mutating || ui.disabled.changes" @click="changes"><ManageIcon name="changes" />View Changes</button>
+        <button id="pane-computer" type="button" :disabled="mutating" hidden><ManageIcon name="pane-computer" />Choose Computer</button>
+        <label id="manage-reader" hidden><ManageIcon name="manage-reader" /><input id="terminal-screen-reader" type="checkbox" :disabled="mutating"><span>Screen Reader Mode for Web Terminals</span></label>
       </div>
     </div>
     <p class="error" role="alert">{{ error }}</p>
@@ -57,6 +58,8 @@
 </template>
 
 <script setup>
+import ManageIcon from "./ManageIcon.vue";
+import DrawerGrabber from "./DrawerGrabber.vue";
 import { nextTick, onMounted, reactive, ref, shallowRef } from "vue";
 import { store } from "../store.js";
 import { confirmInDialog } from "../pilot-confirmation.js";

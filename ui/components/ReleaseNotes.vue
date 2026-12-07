@@ -1,6 +1,6 @@
 <template>
   <section class="release-notes" aria-label="Release notes">
-    <p id="core-update" :hidden="desktop || !store.notes.update">{{ desktop ? "" : store.notes.update }}</p>
+    <p v-if="!phoneListToolbar" id="core-update" :hidden="desktop || !store.notes.update">{{ desktop ? "" : store.notes.update }}</p>
     <details id="mac-core-update" :hidden="!desktop || !store.notes.update" :open="coreUpdateOpen" @toggle="coreUpdateOpen = $event.target.open">
       <summary>{{ desktop ? store.notes.update : "" }}</summary>
       <p>Update the core on the computer running <code>moomux serve</code>. For a Homebrew install, run <code>brew update &amp;&amp; brew upgrade moomux</code>; otherwise use the original install method. Restart the core after upgrading. This does not update Moomux.</p>
@@ -18,7 +18,7 @@
 
 <script setup>
 import { computed, ref, watch } from "vue";
-import { desktop } from "../platform.js";
+import { desktop, phoneListToolbar } from "../platform.js";
 import { store } from "../store.js";
 import ReleaseList from "./ReleaseList.vue";
 

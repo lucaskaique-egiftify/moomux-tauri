@@ -1,18 +1,12 @@
+import { createApp, reactive } from "vue";
+import PhoneSelection from "./components/PhoneSelection.vue";
 import "./phone-selection.css";
 
 // Keep selection in xterm's buffer, not in a DOM range over recycled rows.
 // Offsets are terminal cells (including the second cell of wide characters).
 export function installPhoneSelection(surface, terminal, capturePane, cancelLinks, notice) {
   const screen = terminal.element.querySelector(".xterm-screen");
-  const controls = document.createElement("div");
-  controls.className = "phone-selection";
-  controls.hidden = true;
-  controls.innerHTML = `<div class="selection-menu"><button type="button">Copy</button><button type="button">Done</button></div>
-    <span class="selection-grip" data-side="start" aria-hidden="true"></span>
-    <span class="selection-grip" data-side="end" aria-hidden="true"></span>`;
-  surface.append(controls);
-  const [copy, done] = controls.querySelectorAll("button");
-  const grips = controls.querySelectorAll(".selection-grip");
+  const ui = reactive({ shown: false, start: {}, end: {} });
   const ac = new AbortController();
   const events = { capture:true, passive:false, signal:ac.signal };
   let range, touch, previous, timer;
@@ -34,7 +28,7 @@ export function installPhoneSelection(surface, terminal, capturePane, cancelLink
     previous = null;
     if (range) terminal.clearSelection();
     range = null;
-    controls.hidden = true;
+    ui.shown = false;
   }
   function metrics() {
     const rect = screen.getBoundingClientRect();
@@ -54,15 +48,17 @@ export function installPhoneSelection(surface, terminal, capturePane, cancelLink
   function draw(start,end,current) {
     range = {start,end,current};
     terminal.select(start % terminal.cols, Math.floor(start/terminal.cols), end-start);
-    controls.hidden = false;
+    ui.shown = true;
     const {rect,w,h} = metrics(), parent = surface.getBoundingClientRect();
-    for (const grip of grips) {
-      const first = grip.dataset.side === "start";
+    for (const side of ["start", "end"]) {
+      const first = side === "start";
       const i = first ? start : end-1;
       const x = rect.left + (i % terminal.cols + (first ? 0 : 1))*w;
       // Leave the leading navigation edge unobstructed even for column zero.
-      grip.style.left = `${Math.max(44, Math.min(parent.right-14,x)) - parent.left}px`;
-      grip.style.top = `${rect.top-parent.top + (Math.floor(i/terminal.cols)-terminal.buffer.active.viewportY+1)*h}px`;
+      ui[side] = {
+        left: `${Math.max(44, Math.min(parent.right-14,x)) - parent.left}px`,
+        top: `${rect.top-parent.top + (Math.floor(i/terminal.cols)-terminal.buffer.active.viewportY+1)*h}px`,
+      };
     }
   }
   function selectAt(i, row, current) {
@@ -79,15 +75,18 @@ export function installPhoneSelection(surface, terminal, capturePane, cancelLink
     cancelLinks();
     draw(start,end,current);
   }
-  copy.onclick = async () => {
+  async function copy() {
     const original = range;
     if (!original?.current()) return reset();
     try {
       await navigator.clipboard.writeText(terminal.getSelection());
       if (original === range) reset();
     } catch { if (original === range && original.current()) notice("Could not copy the terminal selection."); }
-  };
-  done.onclick = reset;
+  }
+  const app = createApp(PhoneSelection, { ui, copy, done: reset });
+  const mount = document.createElement("div");
+  app.mount(mount);
+  surface.append(mount.firstElementChild);
   surface.addEventListener("touchstart", e => {
     stop();
     const f = e.touches[0];
@@ -104,7 +103,7 @@ export function installPhoneSelection(surface, terminal, capturePane, cancelLink
       return;
     }
     if (range && (i < range.start || i >= range.end)) {
-      terminal.clearSelection(); range = null; controls.hidden = true;
+      terminal.clearSelection(); range = null; ui.shown = false;
     }
     timer = setTimeout(() => {
       if (!touch?.current()) return;
@@ -148,5 +147,5 @@ export function installPhoneSelection(surface, terminal, capturePane, cancelLink
   surface.addEventListener("touchcancel", () => { stop(); previous = null; },events);
   surface.addEventListener("contextmenu", e => { if (touch && !touch.side) e.preventDefault(); },events);
   const subscriptions = [terminal.onResize(reset),terminal.onScroll(reset),terminal.buffer.onBufferChange(reset)];
-  return { reset, dispose() { reset(); ac.abort(); subscriptions.forEach(s => s.dispose()); controls.remove(); } };
+  return { reset, dispose() { reset(); ac.abort(); subscriptions.forEach(s => s.dispose()); app.unmount(); } };
 }

@@ -1,5 +1,6 @@
 <template>
   <dialog id="about-sheet" ref="sheet" class="mac-compact-dialog" aria-labelledby="about-title" @close="onClose">
+    <DrawerGrabber />
     <h2 id="about-title">About Moomux</h2>
     <iframe v-if="loaded" title="Version and acknowledgements" sandbox src="about.html"></iframe>
     <form method="dialog"><button autofocus data-close>Done</button></form>
@@ -7,6 +8,7 @@
 </template>
 
 <script setup>
+import DrawerGrabber from "./DrawerGrabber.vue";
 import { ref, useTemplateRef, watch } from "vue";
 import { store } from "../store.js";
 

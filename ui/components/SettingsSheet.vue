@@ -9,7 +9,7 @@ import { core, load, moveProject, projectNames, hiddenModelCount, saveTheme, sav
 import { setFreeQuota, usageAdvice } from "../usage.js";
 import PairCore from "./PairCore.vue";
 
-import { desktop, macDesktop, phoneClient } from "../platform.js";
+import { desktop, macDesktop, phoneClient, phoneListToolbar } from "../platform.js";
 const remember = (key, value) => localStorage.setItem(key, String(value));
 const root = document.documentElement;
 
@@ -243,7 +243,7 @@ onMounted(() => {
           </div>
         </div>
         <label v-if="!phoneClient" class="settings-row"><input id="list-emoji" v-model="emoji" type="checkbox" @change="remember('showProjectEmoji', $event.target.checked)"> Show Project Emoji</label>
-        <label class="settings-row"><input id="folder-projects" type="checkbox" v-model="store.folderProjects" :disabled="store.list.folderProjectsDisabled"> Projects in Folders</label>
+        <label v-if="!phoneListToolbar" class="settings-row"><input id="folder-projects" type="checkbox" v-model="store.folderProjects" :disabled="store.list.folderProjectsDisabled"> Projects in Folders</label>
       </fieldset>
       <p class="settings-caption">Font and size set the whole sidebar, headers included; Side puts it on either edge of the window. These settings apply to this app. Projects in Folders applies when the list is grouped by folder.</p>
     </div>

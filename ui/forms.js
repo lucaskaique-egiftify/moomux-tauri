@@ -5,7 +5,6 @@ import "./iphone-reader-parity.css";
 import { store } from "./store.js";
 import { revisionText } from "./iphone-markdown.js";
 import { installPromptSnippets } from "./snippets.js";
-import { installTerminalActions } from "./iphone-terminal-actions.js";
 import "./prompt-attach.css";
 import "./iphone-create.css";
 import "./mac-create.css";
@@ -26,7 +25,6 @@ export function installForms({ call, host, selection, canCreate, hideSurface, no
     organization, sessionEdit, desktop, macDesktop, reviewTarget, reviewLive, phoneTag, sessionById, onDeleted, show,
     showChanges, phoneCreate: !!document.querySelector(".phone-list") });
   if (f.phoneCreate || desktop) installPromptSnippets($("create-form"), () => f.createAgent());
-  if (phoneGit) installTerminalActions($("manage-sheet"));
   onManageRefresh(() => f.refreshManage());
   for (const dialog of [$("diff-sheet"), $("file-sheet")]) {
     dialog.querySelector("[data-close]").onclick = () => dialog.close();

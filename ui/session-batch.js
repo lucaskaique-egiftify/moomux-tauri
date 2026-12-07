@@ -1,5 +1,5 @@
-import { createApp, reactive } from "vue";
-import SessionBatch from "./components/SessionBatch.vue";
+import { nextTick } from "vue";
+import { store } from "./store.js";
 import "./mac-batch.css";
 import { confirmInDialog } from "./pilot-confirmation.js";
 
@@ -15,35 +15,19 @@ const identity = s => JSON.stringify([s.id, s.project, s.created_at, s.worktree_
 const live = state => ["working", "background", "needs-input", "done"].includes(state);
 
 export function installSessionBatch({ list, state, call, notice, hidePane, modeChanged, phone }) {
-  const toggle = document.createElement("button");
-  toggle.textContent = "Select";
-  toggle.setAttribute("aria-label", "Select sessions");
-  const done = document.createElement("button");
-  if (phone) {
-    toggle.classList.add("phone-select-sessions");
-    phone.options.querySelector("#archived").closest("label").after(toggle);
-    done.textContent = "Done";
-    phone.trailing.append(done);
-  } else {
-    document.getElementById("mac-workspace-menu")?.prepend(toggle);
-  }
-  // The bar and both dialogs render from `view`. The bar sits in the sidebar and the dialogs under <body>.
+  // The bar and both dialogs render from `view` (SessionBatch.vue): the bar in the sidebar, the dialogs under <body>.
   const kinds = phone ? ["Delete"] : Object.keys(actions);
-  const view = reactive({ phone: !!phone, active: false, count: "", finishedDisabled: true, finishedTitle: "", buttons: [],
-    title: "", items: [], folders: [], folder: "", error: "", confirmDisabled: false, cancelDisabled: false });
-  const root = document.createElement("div");
-  createApp(SessionBatch, { view, on: {
+  const view = store.batch;
+  const dialog = document.querySelector("dialog.mac-batch-confirm"), deleteShell = document.querySelector("dialog.batch-delete-shell");
+  Object.assign(view.on, {
     finished: () => selectMerged(),
     begin: kind => begin(kind),
     cancel: () => dialog.close(),
     confirm: () => { if (review && !view.confirmDisabled) execute(review); },
     dialogCancel: event => { if (busy) event.preventDefault(); },
     dialogClose: () => { review = null; if (!document.querySelector("dialog[open]")) hidePane(false); refresh(); },
-  } }).mount(root);
-  const [bar, dialog, deleteShell] = root.children;
-  if (phone) phone.filters.after(bar);
-  else list.before(bar);
-  document.body.append(dialog, deleteShell);
+    toggle,
+  });
 
   const marked = new Map();
   let active = false, busy = false, review, anchor;
@@ -72,18 +56,9 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
     return s;
   }
   function refresh() {
-    toggle.disabled = busy || (!active && (!state().online || !list.querySelector(".row")));
-    toggle.textContent = phone || !active ? "Select Sessions" : "Done";
-    toggle.setAttribute("aria-label", phone ? "Select Sessions" : active ? "Finish selecting sessions" : "Select sessions");
-    if (!phone) toggle.title = toggle.getAttribute("aria-label");
-    toggle.setAttribute("aria-pressed", String(active));
+    view.disabled = busy || (!active && (!state().online || !list.querySelector(".row")));
+    view.busy = busy;
     view.active = active;
-    if (phone) {
-      toggle.hidden = active;
-      done.hidden = !active;
-      done.disabled = busy;
-      list.closest("aside").classList.toggle("selecting-sessions", active);
-    }
     if (!active) return;
     const availableNow = available();
     for (const [id, key] of marked) {
@@ -124,7 +99,7 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
     if (plan.kind === "Delete") plan.update?.({error: message, disabled: true});
     else { view.error = message; view.confirmDisabled = true; }
   }
-  toggle.onclick = () => {
+  async function toggle() {
     if (busy) return;
     if (phone) phone.options.hidePopover();
     active = !active;
@@ -132,9 +107,11 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
     if (!active) for (const row of list.querySelectorAll(".row[aria-pressed]")) row.removeAttribute("aria-pressed");
     refresh();
     modeChanged?.();
-    if (phone) (active ? done : phone.menu).focus();
-  };
-  done.onclick = toggle.onclick;
+    if (phone) {
+      await nextTick();
+      (active ? document.getElementById("phone-select-done") : phone.menu).focus();
+    }
+  }
   function startSelecting() {
     if (active) return;
     active = true;
@@ -336,7 +313,7 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
   const shortcuts = { archive: "Archive", kill: "Park", delete: "Delete" };
   const control = command => view.buttons.find(button => button.kind === shortcuts[command] && !button.disabled);
   const flags = { pin: "pinned", protect: "protected", archive: "archived" };
-  return {refresh, toggle: () => toggle.click(), get active() { return active; },
+  return {refresh, toggle: () => { if (!view.disabled) toggle(); }, get active() { return active; },
     pick, act: begin,
     // What a row menu acts on: the whole selection when the row is in it.
     targetsFor(id) {
@@ -359,5 +336,5 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
         [command, sessions.every(s => s[flag]) ? "off" : "on"]));
     },
     runShortcut: command => { const button = control(command); if (button) begin(button.kind); },
-    get canToggle() { return !toggle.disabled; }};
+    get canToggle() { return !view.disabled; }};
 }
