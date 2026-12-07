@@ -1,11 +1,12 @@
+import { nextTick } from "vue";
+import { store } from "./store.js";
+
 // Android draws its own unstyled dialog for every <select>. Show the app's
 // drawer instead: the picker's name, group headers, and a checkmark on the
 // current choice. Picking dispatches the same input/change events a native
 // select would, so the code that owns each select needs no changes.
 export function installAndroidSelectSheets() {
   const sheet = document.getElementById("select-sheet");
-  const title = document.getElementById("select-sheet-title");
-  const list = sheet.querySelector(".select-sheet-list");
   const pickable = target => {
     const select = target.closest?.("select");
     return select && !select.disabled && !select.multiple ? select : null;
@@ -17,23 +18,15 @@ export function installAndroidSelectSheets() {
       .filter(node => node !== select && !node.contains?.(select)).map(node => node.textContent).join("").trim();
     return select.getAttribute("aria-label") || (labelled && document.getElementById(labelled)?.textContent.trim()) || own || select.name || "Choose";
   }
-  function row(select, option) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = option.textContent;
-    button.setAttribute("aria-pressed", String(option.selected));
-    button.disabled = option.disabled;
-    button.onclick = () => {
-      sheet.close();
+  function choice(select, option) {
+    return { label: option.textContent, selected: option.selected, disabled: option.disabled, pick() {
       if (select.value === option.value) return;
       select.value = option.value;
       select.dispatchEvent(new Event("input", { bubbles: true }));
       select.dispatchEvent(new Event("change", { bubbles: true }));
-    };
-    return button;
+    } };
   }
-  function open(select) {
-    title.textContent = nameOf(select);
+  async function open(select) {
     const groups = [];
     let loose = null;
     for (const child of select.children) {
@@ -41,28 +34,17 @@ export function installAndroidSelectSheets() {
       if (child.hidden || (select.required && child.tagName === "OPTION" && !child.value)) continue;
       if (child.tagName === "OPTGROUP") {
         const options = [...child.children].filter(o => !o.hidden);
-        if (options.length) groups.push({ label: child.label, options });
+        if (options.length) groups.push({ label: child.label, choices: options.map(o => choice(select, o)) });
         loose = null;
       } else {
-        if (!loose) groups.push(loose = { label: "", options: [] });
-        loose.options.push(child);
+        if (!loose) groups.push(loose = { label: "", choices: [] });
+        loose.choices.push(choice(select, child));
       }
     }
-    list.replaceChildren(...groups.map(({ label, options }) => {
-      const section = document.createElement("section");
-      if (label) {
-        const heading = document.createElement("h3");
-        heading.textContent = label;
-        section.append(heading);
-      }
-      const rows = document.createElement("div");
-      rows.className = "select-sheet-rows";
-      rows.append(...options.map(option => row(select, option)));
-      section.append(rows);
-      return section;
-    }));
+    store.selectSheet = { title: nameOf(select), groups };
+    await nextTick();
     sheet.showModal();
-    list.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "center" });
+    sheet.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "center" });
   }
   // The native popup opens on the press; cancel it there and open the sheet on the tap.
   document.addEventListener("mousedown", e => { if (pickable(e.target)) e.preventDefault(); }, true);

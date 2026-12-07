@@ -40,6 +40,7 @@
   <!-- The phone's sheets sit beside the sidebar, as they did before. -->
   <Teleport v-if="!mac" to="main" defer>
     <dialog id="phone-usage-sheet" ref="sheet" aria-label="Usage" @close="expanded.clear()">
+      <DrawerGrabber />
       <header><h2>Usage</h2><form method="dialog"><button data-close>Done</button></form></header>
       <div id="usage-detail">
         <section v-for="a in agents" :key="a.agent">
@@ -70,6 +71,7 @@
       <button id="usage-agent-settings" type="button" hidden>Manage Agents &amp; Models</button>
     </dialog>
     <dialog id="phone-usage-settings" ref="settings" aria-label="Usage Settings" @close="store.usageSettingsOpen = false">
+      <DrawerGrabber />
       <header><h2>Usage Settings</h2><form method="dialog"><button data-close>Done</button></form></header>
       <h3>Display on This Device</h3>
       <label><input id="settings-free-quota" type="checkbox" :checked="store.freeQuota" @change="setFreeQuota($event.target.checked)"> Show Free Quota</label>
@@ -80,6 +82,7 @@
 </template>
 
 <script setup>
+import DrawerGrabber from "./DrawerGrabber.vue";
 import { computed, onUnmounted, reactive, useTemplateRef, watch, watchEffect } from "vue";
 import { desktop } from "../platform.js";
 import { store } from "../store.js";

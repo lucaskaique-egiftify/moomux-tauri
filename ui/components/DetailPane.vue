@@ -35,7 +35,7 @@
         <h2 id="first-prompt-title">First Prompt</h2>
         <p id="first-prompt-text">{{ phoneClient ? prompt : "" }}</p>
       </section>
-      </div><p id="pane-error" role="alert">{{ store.paneError }}</p><button v-if="!desktop" id="attach" :hidden="detail.attach.hidden" :disabled="detail.attach.disabled" :aria-label="phoneClient ? (detail.attach.parked ? 'Resume session' : 'Attach terminal') : null">{{ !phoneClient ? "Attach terminal" : detail.attach.parked ? "Resume" : "Attach" }}</button>
+      </div><p id="pane-error" role="alert">{{ store.paneError }}</p><button v-if="!desktop" id="attach" :hidden="detail.attach.hidden" :disabled="detail.attach.disabled" :aria-label="phoneClient ? (detail.attach.parked ? 'Resume session' : 'Attach terminal') : null">{{ !phoneClient ? "Attach terminal" : detail.attach.parked ? "Resume" : "Attach" }}</button><ParkedAttach v-if="phoneClient" phone />
       <div id="detail-links" role="navigation" aria-label="Session links" :hidden="!links.ticket && !links.pr"><a id="detail-ticket-link" :hidden="!links.ticket" :href="links.ticket || null" @click.prevent="open(links.ticket, false)">Ticket</a><a id="detail-pr-link" :hidden="!links.pr" :href="links.pr || null" @click.prevent="open(links.pr, false)">Pull Request</a><a id="detail-merge-link" :hidden="!links.merge" :href="links.merge || null" @click.prevent="open(links.merge, true)">Open in MergeRight</a></div>
       <div id="phone-detail-edits" :hidden="!(phoneClient && session && store.online)">
         <button id="detail-folder">Folder <span>{{ session?.folder || "None" }}</span></button>
@@ -57,6 +57,7 @@ import { desktop, macDesktop, phoneClient } from "../platform.js";
 import { layout } from "../mac-toolbar.js";
 import { checkWords } from "../mac-inspector.js";
 import MacInspector from "./MacInspector.vue";
+import ParkedAttach from "./ParkedAttach.vue";
 
 // app.js's details() fills store.detail; it owns the state this pane cannot see (create hints, renderers, in-flight launches).
 const detail = computed(() => store.detail || { stateLabel: "", state: "unknown", quip: "", hint: "", drawing: "", canAttach: false,

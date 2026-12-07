@@ -1,6 +1,6 @@
 <template>
   <span id="mac-inspector-actions" role="group" aria-label="Session actions" :hidden="!session">
-    <button id="attach" title="Attach terminal" :hidden="attachHidden" :disabled="attachDisabled"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M1 2.5h14v11H1z M4 5.5l2.5 2L4 9.5m4 0h3"/></svg>Attach</button>
+    <button id="attach" title="Attach terminal" :hidden="attachHidden" :disabled="attachDisabled"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M1 2.5h14v11H1z M4 5.5l2.5 2L4 9.5m4 0h3"/></svg>Attach</button><ParkedAttach />
     <button id="inspector-tags" title="Set this session’s ticket and pull request" :disabled="!ready"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M1 9l8-8h4l2 2v4l-8 8z M11.5 4.5h.1"/></svg>Tags</button>
     <button id="inspector-mergeright" title="Open this session’s pull request in MergeRight" :hidden="!mergeRightShown" :disabled="!ready" @click="run(s => tools().openMergeRight(s))"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3.5 1.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 4v5m0 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12.5 14.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0-4V7a2 2 0 0 0-2-2H8"/></svg>MergeRight</button>
     <button id="inspector-edit" title="Edit this session’s name and agent" :disabled="!ready"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 14l1-4L12 1l3 3-9 9z M10 3l3 3"/></svg>Edit</button>
@@ -21,6 +21,7 @@
 <script setup>
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { store } from "../store.js";
+import ParkedAttach from "./ParkedAttach.vue";
 import { macDesktop } from "../platform.js";
 import { changeSummary, copyText, creationDate, lastOpened, prStatus, webTag } from "../mac-inspector.js";
 

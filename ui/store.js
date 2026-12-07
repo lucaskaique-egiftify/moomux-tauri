@@ -45,5 +45,17 @@ export const store = shallowReactive({
     pending: false, lensDisabled: true, lensChecked: false, folderProjectsDisabled: false }, // what the session list shows, rebuilt by app.js draw() (SessionList.vue)
   rowActions: null,                                // { click, dblclick, details, toggle, openTag } for list rows and headings, set by app.js
   listRendered: null,                              // app.js hook run after SessionList updates, for DOM-based row helpers
+  computerTitle: "",                               // the phone list's title: the active computer's name (app.js)
+  status: { host: "", link: false, text: "Connecting…" }, // the sidebar status line, replaced whole (app.js)
+  connection: "Connecting",                        // the phone connection pill: Connecting, Connected or Connection issue (app.js draw())
+  statusShown: false,                              // the phone list shows its status line; the pill toggles it
+  phoneEmoji: localStorage.getItem("showProjectEmoji") === "true", // the phone list shows project emoji (PhoneSettings.vue)
+  pullHint: { height: 0, text: "" },               // the phone list's pull-to-refresh hint, replaced whole (phone-pull-refresh.js)
+  selectSheet: { title: "", groups: [] },          // what the Android select sheet shows, replaced whole (android-select-sheet.js, SelectSheet.vue)
+  parkedPicker: null,                              // id of the parked session whose "Start fresh with…" picker shows (app.js details())
+  launchParked: null,                              // app.js's launchParked(agent)
+  // Select Sessions mode: written by session-batch.js, read by SessionBatch.vue and the Select toggle and Done button.
+  batch: reactive({ active: false, disabled: true, busy: false, count: "", finishedDisabled: true, finishedTitle: "", buttons: [],
+    title: "", items: [], folders: [], folder: "", error: "", confirmDisabled: false, cancelDisabled: false, on: {} }),
   dispatch: null,                                  // sessionAction(method, args), set by app.js
 });

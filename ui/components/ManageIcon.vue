@@ -1,3 +1,12 @@
+<template>
+  <svg v-if="store.forms.phoneGit" class="manage-icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="paths[name]"/></svg>
+</template>
+
+<script setup>
+import { store } from "../store.js";
+
+// The terminal actions sheet's outline icons; the phone shows them, other layouts hide them with CSS.
+defineProps({ name: String });
 const paths = {
   "pane-new": "M21 13a4 4 0 0 1-4 4h-5l-5 4v-4a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Zm-9-6v6m-3-3h6",
   "pane-browser": "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM16 8l-2 6-6 2 2-6Z",
@@ -19,18 +28,6 @@ const paths = {
   "pane-computer": "M3 4h18v13H3Zm9 13v4m-5 0h10",
   "pane-detach": "M12 4H4v16h8m-1-8h10m-4-4 4 4-4 4",
   "manage-reader": "M4 10H2v4h2l5 4V6Zm9-1a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12",
+  "edit-tags": "M3 6h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4Zm10 1v2m0 2v2m0 2v2",
 };
-
-export function installTerminalActions(dialog) {
-  const namespace = "http://www.w3.org/2000/svg";
-  for (const [id, path] of [...Object.entries(paths), ["edit-tags", paths["phone-ticket-link"]]]) {
-    const icon = document.createElementNS(namespace, "svg");
-    const outline = document.createElementNS(namespace, "path");
-    icon.classList.add("manage-icon");
-    icon.setAttribute("viewBox", "0 0 24 24");
-    icon.setAttribute("aria-hidden", "true");
-    outline.setAttribute("d", path);
-    icon.append(outline);
-    dialog.querySelector(`#${id}`).prepend(icon);
-  }
-}
+</script>

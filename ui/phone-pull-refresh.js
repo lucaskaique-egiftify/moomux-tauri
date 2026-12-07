@@ -1,18 +1,16 @@
+import { store } from "./store.js";
+
 // Pull down on the session list at its top to refresh, as the native app's
 // `.refreshable` does. The page scrolls natively; this only watches the drag.
 const THRESHOLD = 70;
 
+// The hint itself is rendered by Sidebar.vue from store.pullHint.
 export function installPullRefresh(list, refresh, isRefreshing) {
-  const hint = document.createElement("div");
-  hint.id = "phone-pull-refresh";
-  hint.setAttribute("aria-hidden", "true");
-  hint.style.cssText = "height:0;overflow:hidden;text-align:center;font-size:.85em;opacity:.7";
-  list.before(hint);
   let start = null, ready = false;
   const reset = () => {
     start = null;
     ready = false;
-    hint.style.height = "0";
+    store.pullHint = { height: 0, text: store.pullHint.text };
   };
   list.addEventListener("touchstart", event => {
     reset();
@@ -25,9 +23,7 @@ export function installPullRefresh(list, refresh, isRefreshing) {
     const pull = clientY - start.clientY;
     if (pull <= 0 || Math.abs(clientX - start.clientX) > pull || list.scrollTop > 0) return reset();
     ready = pull >= THRESHOLD;
-    hint.textContent = ready ? "Release to refresh" : "Pull to refresh";
-    hint.style.height = `${Math.min(pull, THRESHOLD)}px`;
-    hint.style.lineHeight = hint.style.height;
+    store.pullHint = { height: Math.min(pull, THRESHOLD), text: ready ? "Release to refresh" : "Pull to refresh" };
   }, { passive: true });
   list.addEventListener("touchend", () => {
     const shouldRefresh = ready && !isRefreshing();

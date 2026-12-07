@@ -1,3 +1,4 @@
+import { nextTick } from "vue";
 import "./snippet-reorder.css";
 import "./prompt-snippets.css";
 import { confirmInDialog } from "./pilot-confirmation.js";
@@ -50,15 +51,6 @@ function saved(key = "snippets") {
     localStorage.setItem(`${key}.unreadable`, raw);
   }
   return defaults(key);
-}
-
-function button(label, action, accessibleLabel) {
-  const element = document.createElement("button");
-  element.type = "button";
-  element.textContent = label;
-  element.onclick = action;
-  if (accessibleLabel) element.setAttribute("aria-label", accessibleLabel);
-  return element;
 }
 
 function editSnippets(list, focusTarget, key = "snippets") {
@@ -150,29 +142,17 @@ export function terminalSnippets() {
   };
 }
 
-export function installSnippets(bar, terminal, getAgent, options) {
+// The trigger and the menu are TerminalKeys.vue's; `ui.menu` is what the menu shows and `keys` its mounted elements.
+export function installSnippets(keys, terminal, getAgent, options, ui) {
   // The terminal accessory keeps its input focused while showing choices.
-  const trigger = button("ϟ", null, "Snippets");
-  trigger.dataset.key = "Snippets";
-  trigger.setAttribute("aria-expanded", "false");
-  bar.append(trigger);
-  const menu = document.createElement("div");
-  menu.className = "snippet-menu";
-  menu.setAttribute("role", "group");
-  menu.setAttribute("aria-label", "Snippets");
-  menu.hidden = true;
-  document.getElementById("terminal").append(menu);
+  const trigger = keys.bar.querySelector('[data-key="Snippets"]');
   let closeEditor;
-  function hide() {
-    menu.hidden = true;
-    trigger.setAttribute("aria-expanded", "false");
-  }
-  menu.addEventListener("mousedown", event => event.preventDefault(), options);
+  function hide() { ui.menu.open = false; }
   document.addEventListener("pointerdown", event => {
-    if (!menu.hidden && !menu.contains(event.target) && !trigger.contains(event.target)) hide();
+    if (ui.menu.open && !keys.menu.contains(event.target) && !trigger.contains(event.target)) hide();
   }, options);
   document.addEventListener("keydown", event => {
-    if (!menu.hidden && event.key === "Escape") {
+    if (ui.menu.open && event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
       hide();
@@ -180,22 +160,22 @@ export function installSnippets(bar, terminal, getAgent, options) {
     }
   }, { ...options, capture: true });
   return {
-    toggle() {
-      if (!menu.hidden) { hide(); terminal.focus(); return; }
+    async toggle() {
+      if (ui.menu.open) { hide(); terminal.focus(); return; }
       const { choices, edit } = terminalSnippets();
       const agent = getAgent();
-      menu.replaceChildren(...choices.map(({ title, textForAgent, submit }) => button(title(agent), () => {
+      ui.menu.items = [...choices.map(({ title, textForAgent, submit }) => ({ label: title(agent), run() {
         hide();
         terminal.paste(textForAgent(agent));
         if (submit) terminal.input("\r", true);
         terminal.focus();
-      })), button("Edit Snippets…", () => { hide(); closeEditor = edit(terminal); }));
-      menu.hidden = false;
-      menu.style.setProperty("--snippet-anchor", `${trigger.getBoundingClientRect().left - menu.parentElement.getBoundingClientRect().left}px`);
-      menu.scrollTop = 0;
-      trigger.setAttribute("aria-expanded", "true");
+      } })), { label: "Edit Snippets…", run() { hide(); closeEditor = edit(terminal); } }];
+      ui.menu.anchor = `${trigger.getBoundingClientRect().left - keys.menu.parentElement.getBoundingClientRect().left}px`;
+      ui.menu.open = true;
+      await nextTick();
+      keys.menu.scrollTop = 0;
     },
     hide,
-    dispose() { closeEditor?.(); menu.remove(); },
+    dispose() { closeEditor?.(); },
   };
 }
