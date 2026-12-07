@@ -1,5 +1,8 @@
 import "./snippet-reorder.css";
 import "./prompt-snippets.css";
+import { confirmInDialog } from "./pilot-confirmation.js";
+import { mountPhoneRowMenu } from "./vendor/row-menu/menu.js";
+import { mountSnippetEditor } from "./vendor/row-menu/snippet-editor.js";
 
 const skills = new Set(["/kill", "/tag", "/reseed", "/spawn"]);
 // Foundation's .whitespaces includes U+200B as well as space separators and tab.
@@ -27,7 +30,8 @@ function makeSnippet(text, submit) {
   return { id, text, submit };
 }
 
-function defaults() {
+function defaults(key) {
+  if (key === promptKey) return [];
   return ["/clear", "/compact", "/model", "/kill", "/tag", "/reseed", "/spawn ", "y", "continue"]
     .map(text => makeSnippet(text, text !== "/kill" && text !== "/spawn "));
 }
@@ -45,7 +49,7 @@ function saved(key = "snippets") {
     } catch { /* Preserve the unreadable value before falling back. */ }
     localStorage.setItem(`${key}.unreadable`, raw);
   }
-  return key === promptKey ? [] : defaults();
+  return defaults(key);
 }
 
 function button(label, action, accessibleLabel) {
@@ -58,218 +62,17 @@ function button(label, action, accessibleLabel) {
 }
 
 function editSnippets(list, focusTarget, key = "snippets") {
-  const dialog = document.getElementById("snippet-editor").content.firstElementChild.cloneNode(true);
-  const rows = dialog.querySelector(".snippet-rows");
-  const promptList = key === promptKey;
-  const mac = document.documentElement.classList.contains("mac-settings");
-  const header = dialog.querySelector("header");
-  const add = dialog.querySelector(".add");
-  const help = dialog.querySelector("p");
-  const done = dialog.querySelector(".done");
-  let content, empty;
-  if (promptList) {
-    help.textContent = "@ adjusts a skill’s leading /, $ or @ to match the agent. Added to the end of the prompt.";
-    dialog.querySelector(".restore").hidden = true;
-  } else {
-    help.textContent = "@ adjusts a skill’s leading /, $ or @ to match the agent. ↵ sends Return after pasting. " +
-      "Turn it off for a command you want to finish yourself; a trailing space is kept.";
-  }
-  if (mac) {
-    done.classList.add("mac-dialog-primary");
-    content = document.createElement("section");
-    content.className = "snippet-content";
-    const group = document.createElement("div");
-    group.className = "snippet-group";
-    empty = document.createElement("p");
-    empty.textContent = "No snippets yet.";
-    group.append(empty, rows, add);
-    if (promptList) {
-      help.replaceChildren("@ adjusts a skill’s leading /, $ or @ to match the agent.",
-        document.createElement("br"), "Added to the end of the prompt.");
-    }
-    content.append(header, group, help);
-    const footer = document.createElement("footer");
-    footer.append(dialog.querySelector(".restore"), done);
-    dialog.prepend(content);
-    dialog.append(footer);
-    dialog.addEventListener("keydown", event => {
-      if (event.key !== "Enter" || event.isComposing || event.altKey || event.ctrlKey ||
-          event.metaKey || event.shiftKey || event.target.closest("button") ||
-          !dialog.querySelector(".confirm").hidden) return;
-      event.preventDefault();
-      done.click();
-    });
-  }
-  const save = () => localStorage.setItem(key, JSON.stringify(list.filter(item => trimSpaces(item.text))));
-  // Saved on every edit, like the Swift sheet, so closing the sheet by any route keeps them.
-  const changed = save;
-  function move(from, to, direction) {
-    list.splice(to, 0, ...list.splice(from, 1));
-    changed();
-    render();
-    if (direction) {
-      const row = rows.children[to];
-      const next = row.querySelector(`.${direction}:enabled`) || row.querySelector(".up:enabled, .down:enabled");
-      next?.focus();
-    }
-  }
-  // Capture on the grip, leaving text selection and scrolling elsewhere alone.
-  let drag;
-  let frame;
-  function rowAt(x, y) {
-    const hit = document.elementFromPoint(x, y);
-    // The space between two rows is also a natural place to drop.
-    if (hit === rows) {
-      return Array.from(rows.children).find(row => row.getBoundingClientRect().bottom >= y) || rows.lastElementChild;
-    }
-    const row = hit?.closest(".snippet-rows > div");
-    return row?.parentElement === rows ? row : null;
-  }
-  function trackDrop() {
-    if (!drag || !drag.source.isConnected) return;
-    const scroller = content || dialog;
-    const bounds = scroller.getBoundingClientRect();
-    const { x, y } = drag;
-    const inside = x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
-    if (drag.target) delete drag.target.dataset.drop;
-    drag.target = rowAt(x, y);
-    if (drag.target && drag.target !== drag.source) {
-      drag.target.dataset.drop = drag.target.offsetTop > drag.source.offsetTop ? "after" : "before";
-    }
-    const scroll = y < bounds.top + 32 ? -8 : y > bounds.bottom - 32 ? 8 : 0;
-    if (inside && scroll) {
-      const before = scroller.scrollTop;
-      scroller.scrollTop += scroll;
-      if (before !== scroller.scrollTop) frame = requestAnimationFrame(trackDrop);
-    }
-  }
-  rows.onpointerdown = event => {
-    const grip = event.target.closest(".snippet-grip");
-    if (!grip || drag || !event.isPrimary || event.button !== 0) return;
-    grip.setPointerCapture(event.pointerId);
-    drag = { id: event.pointerId, source: grip.parentElement };
-  };
-  rows.onpointermove = event => {
-    if (drag?.id !== event.pointerId) return;
-    drag.x = event.clientX;
-    drag.y = event.clientY;
-    cancelAnimationFrame(frame);
-    trackDrop();
-  };
-  function finish(event) {
-    if (drag?.id !== event.pointerId) return;
-    cancelAnimationFrame(frame);
-    const { source } = drag;
-    if (drag.target) delete drag.target.dataset.drop;
-    drag = null;
-    const target = event.type === "pointerup" && rowAt(event.clientX, event.clientY);
-    if (source.parentElement === rows && target && source !== target) {
-      const order = Array.from(rows.children);
-      move(order.indexOf(source), order.indexOf(target));
-    }
-  }
-  rows.onpointerup = rows.onlostpointercapture = rows.onpointercancel = finish;
-  function render() {
-    cancelAnimationFrame(frame);
-    drag = null;
-    if (mac) empty.hidden = list.length !== 0;
-    rows.replaceChildren(...list.map((item, index) => {
-      const row = document.createElement("div");
-      const input = document.createElement("input");
-      input.placeholder = "Text";
-      input.setAttribute("aria-label", "Text");
-      input.setAttribute("autocapitalize", "none");
-      input.setAttribute("autocorrect", "off");
-      input.spellcheck = false;
-      input.value = item.text;
-      const setting = button("@", () => {
-        item.skill = !usesAgentPrefix(item);
-        setting.setAttribute("aria-pressed", String(item.skill));
-        changed();
-      }, "Use agent’s skill prefix");
-      setting.title = setting.getAttribute("aria-label");
-      setting.setAttribute("aria-pressed", String(usesAgentPrefix(item)));
-      // Only the key bar sends Return; a prompt snippet is just text.
-      const returns = !promptList && button("↵", () => {
-        item.submit = !item.submit;
-        returns.setAttribute("aria-pressed", String(item.submit));
-        changed();
-      }, "Send Return");
-      if (returns) {
-        returns.title = "Send Return";
-        returns.setAttribute("aria-pressed", String(item.submit));
-      }
-      input.oninput = () => {
-        item.text = input.value;
-        setting.setAttribute("aria-pressed", String(usesAgentPrefix(item)));
-        changed();
-      };
-      const up = button("↑", () => move(index, index - 1, "up"), "Move up");
-      up.className = "up";
-      up.disabled = index === 0;
-      const down = button("↓", () => move(index, index + 1, "down"), "Move down");
-      down.className = "down";
-      down.disabled = index === list.length - 1;
-      const grip = document.createElement("span");
-      grip.className = "snippet-grip";
-      grip.title = "Drag to reorder";
-      grip.textContent = "☰";
-      grip.setAttribute("aria-hidden", "true"); // Move up/down are the accessible equivalent.
-      const remove = button("−", () => { list.splice(index, 1); changed(); render(); }, "Delete snippet");
-      remove.className = "snippet-delete";
-      const toggles = returns ? [setting, returns] : [setting];
-      if (mac) row.append(input, up, down, grip, ...toggles, remove);
-      else row.append(remove, input, ...toggles, up, down, grip);
-      return row;
-    }));
-  }
-  add.onclick = () => {
-    list.push(makeSnippet("", true));
-    changed();
-    render();
-    rows.lastElementChild.querySelector("input").focus();
-  };
-  const confirm = dialog.querySelector(".confirm");
-  const restore = dialog.querySelector(".restore");
-  restore.onclick = () => { confirm.hidden = false; restore.hidden = true; };
-  const endConfirm = () => { confirm.hidden = true; restore.hidden = false; };
-  dialog.querySelector(".cancel").onclick = endConfirm;
-  dialog.querySelector(".replace").onclick = () => { list = defaults(); changed(); render(); endConfirm(); };
-  function dismiss() {
-    save();
-    dialog.close();
-    dialog.remove();
-    // WKWebView restores the software keyboard only during the dismissal gesture.
-    focusTarget.focus();
-  }
-  done.onclick = dismiss;
-  dialog.oncancel = event => { event.preventDefault(); dismiss(); };
-  // Match the Swift sheet's swipe-to-save without taking over scrolling or
-  // text selection in the editable rows.
-  let swipe;
-  header.onpointerdown = event => {
-    if (event.pointerType !== "touch" || !event.isPrimary || event.target.closest("button")) return;
-    header.setPointerCapture(event.pointerId);
-    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
-  };
-  header.onpointerup = event => {
-    if (swipe?.id !== event.pointerId) return;
-    const dy = event.clientY - swipe.y;
-    const dx = Math.abs(event.clientX - swipe.x);
-    swipe = null;
-    if (dy >= 56 && dy > dx) dismiss();
-  };
-  header.onlostpointercapture = event => { if (swipe?.id === event.pointerId) swipe = null; };
-  render();
-  document.body.append(dialog);
-  if (mac) dialog.tabIndex = -1;
-  dialog.showModal();
-  if (mac) {
-    const first = rows.querySelector("input");
-    (first || dialog).focus();
-    first?.select();
-  }
-  return () => { if (dialog.isConnected) { save(); dialog.remove(); } };
+  return mountSnippetEditor({
+    items: list,
+    focusTarget,
+    prompt: key === promptKey,
+    desktop: document.documentElement.classList.contains("mac-settings"),
+    createItem: () => makeSnippet("", true),
+    usesAgentPrefix,
+    save: items => localStorage.setItem(key, JSON.stringify(items.filter(item => trimSpaces(item.text)))),
+    defaults: () => defaults(key),
+    confirm: confirmInDialog,
+  });
 }
 
 export function installPromptSnippets(form, getAgent) {
@@ -277,26 +80,60 @@ export function installPromptSnippets(form, getAgent) {
   const trigger = form.querySelector("#prompt-snippets");
   const menu = form.querySelector("#prompt-snippet-menu");
   trigger.hidden = false;
+  let unmount;
+  const back = window.moomuxAndroidRowMenuBack;
+  function close() { menu.hidePopover(); }
+  function dismiss() {
+    close();
+    trigger.focus({ preventScroll: true });
+  }
   menu.addEventListener("beforetoggle", event => {
-    if (event.newState !== "open") return;
+    if (event.newState === "open" || !unmount) return;
+    if (back) {
+      window.removeEventListener("moomux-android-row-menu-back", dismiss);
+      back.postMessage("close");
+    }
+    unmount();
+    unmount = undefined;
+  });
+  menu.addEventListener("toggle", event => {
+    if (event.newState !== "open" || !menu.matches(":popover-open")) return;
     const list = saved(promptKey);
     const choices = list.map(item => {
       const text = snippetText(item, getAgent());
-      const choice = button(text.trim(), () => {
-        menu.hidePopover();
-        if (prompt.readOnly) return;
-        const space = prompt.value && !/\p{White_Space}$/u.test(prompt.value) ? " " : "";
-        prompt.value += space + text + " ";
-        prompt.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-      choice.disabled = prompt.readOnly;
-      return choice;
+      return {
+        label: text.trim(), disabled: prompt.readOnly || prompt.disabled,
+        onSelect() {
+          dismiss();
+          if (prompt.readOnly || prompt.disabled) return;
+          const space = prompt.value && !/\p{White_Space}$/u.test(prompt.value) ? " " : "";
+          prompt.value += space + text + " ";
+          prompt.dispatchEvent(new Event("input", { bubbles: true }));
+        },
+      };
     });
-    menu.replaceChildren(...choices, button("Edit Snippets…", () => {
-      menu.hidePopover();
-      editSnippets(list, trigger, promptKey);
-    }));
+    const edit = { label: "Edit Snippets…", onSelect() { dismiss(); editSnippets(list, trigger, promptKey); } };
+    if (choices.length) choices.push({ type: "separator" });
+    // Keep the popover in the native create dialog's top layer. A body portal
+    // would be inert, behind the dialog, and clipped if placed in its scroller.
+    unmount = mountPhoneRowMenu(menu, {
+      label: "Prompt snippets", items: [...choices, edit],
+      onReady() {}, onClose: dismiss,
+    });
+    if (back) {
+      window.addEventListener("moomux-android-row-menu-back", dismiss);
+      back.postMessage("open");
+    }
   });
+  window.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.isComposing || !menu.matches(":popover-open") ||
+        (event.key !== "Tab" && event.key !== "Escape")) return;
+    // Keep Escape from closing the native create dialog. Tab leaves the
+    // popover and continues the dialog's focus order from its invoker.
+    if (event.key === "Escape") event.preventDefault();
+    event.stopPropagation();
+    dismiss();
+  }, true);
 }
 
 export function terminalSnippets() {
@@ -314,6 +151,7 @@ export function terminalSnippets() {
 }
 
 export function installSnippets(bar, terminal, getAgent, options) {
+  // The terminal accessory keeps its input focused while showing choices.
   const trigger = button("ϟ", null, "Snippets");
   trigger.dataset.key = "Snippets";
   trigger.setAttribute("aria-expanded", "false");

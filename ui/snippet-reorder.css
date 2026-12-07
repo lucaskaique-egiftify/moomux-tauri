@@ -106,7 +106,7 @@
 .snippet-rows :is(.up,.down), .snippet-grip { color: var(--muted) }
 .snippet-rows button:disabled { opacity: .35 }
 .snippet-grip { align-self: stretch; flex-basis: 30px }
-.snippet-editor :is(.add,.restore,.confirm) {
+.snippet-editor :is(.add,.restore) {
   display: block;
   width: 100%;
   padding-inline: 14px;
@@ -117,6 +117,14 @@
 .snippet-editor .add { border-radius: 0 0 14px 14px }
 .snippet-editor .snippet-rows:empty + .add { border-radius: 14px }
 .snippet-editor .add::before { content: "+" / ""; margin-right: 12px; font-size: 21px }
-.snippet-editor > p { margin: 8px 14px 28px; font-size: 13px; line-height: 1.35 }
-.snippet-editor :is(.restore,.replace) { color: var(--red) }
-.snippet-editor .confirm { padding-block: 8px }
+.snippet-content > p { margin: 8px 14px 28px; font-size: 13px; line-height: 1.35 }
+:root:not(.mac-settings) .snippet-editor :is(.snippet-content, footer):not([hidden]) { display: contents }
+.snippet-editor footer { font: inherit }
+.snippet-editor :is(.restore, .snippet-error) { color: var(--red) }
+dialog.snippet-editor.pilot-confirming {
+  overflow: visible;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.snippet-editor.pilot-confirming::backdrop { background: transparent }

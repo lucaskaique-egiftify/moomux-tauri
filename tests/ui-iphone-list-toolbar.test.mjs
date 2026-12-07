@@ -49,7 +49,7 @@ test("iPhone list: bottom search and leading filter disclosure respect the safe 
   await options.focus();
   await page.keyboard.press("Enter");
   await archived.waitFor();
-  const filterMenu = await page.getByRole("group", { name: "List filters" }).boundingBox();
+  const filterMenu = await page.getByRole("group", { name: "List options", exact: true }).boundingBox();
   assert.ok(Math.abs(filterMenu.y - (left.y + left.height)) <= 1, `menu opens below List options at ${filterMenu.y}`);
   assert.equal(filterMenu.x, left.x);
   assert.equal(filterMenu.width, 252);

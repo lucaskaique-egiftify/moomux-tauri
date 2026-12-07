@@ -33,7 +33,10 @@ async function open(t, mac) {
       if (method === "WorktreeStatus" && window.statusFails) throw Error("status refused");
       if (method === "WorktreeStatus") return { ok: true };
       if (method === "ChangeSummary") return {};
-      if (method === "DeleteSession") sessions.splice(sessions.findIndex(s => s.id === a.id), 1);
+      if (method === "DeleteSession") {
+        if (window.deferDelete) await new Promise(resolve => { window.finishDelete = resolve; });
+        sessions.splice(sessions.findIndex(s => s.id === a.id), 1);
+      }
       return {};
     } } };
   }, mac);
@@ -41,20 +44,40 @@ async function open(t, mac) {
   return page;
 }
 
-test("Mac: row-menu Delete confirms for a row that is not selected, and survives a failed status check", async t => {
+test("Mac: row-menu Delete cancels or confirms once for the nonselected row after a failed status check", async t => {
   const page = await open(t, true);
   const row = id => page.locator(`[data-session-id="${id}"].row`);
-  const confirm = page.locator("#confirm-action");
+  const shell = page.locator("#action-confirmation");
+  const dialog = shell.locator(".pilot-confirm");
+  const confirm = dialog.getByRole("button", { name: "Delete worktree and session" });
+  const deletes = () => page.evaluate(() => window.calls.filter(c => c[0] === "DeleteSession"));
+  async function ask() {
+    await row("b").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete Session…" }).click();
+    await dialog.getByText(/Couldn't check.*Anything not pushed is lost/).waitFor();
+  }
   await row("a").click();
-  await page.evaluate(() => { window.statusFails = true; });
-  await row("b").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Delete Session…" }).click();
-  await page.locator("#hazards").getByText(/Couldn't check.*Anything not pushed is lost/).waitFor();
+  await page.evaluate(() => { window.statusFails = true; window.deferDelete = true; });
+  await ask();
+  assert.ok(await dialog.getByRole("button", { name: "Cancel" }).evaluate(el => el === document.activeElement));
+  if (process.env.MOOMUX_CONFIRM_CAPTURE) await page.screenshot({ path: `${process.env.MOOMUX_CONFIRM_CAPTURE}/session.png` });
+  await page.keyboard.press("Escape");
+  await shell.waitFor({ state: "hidden" });
+  assert.ok(await row("b").evaluate(el => el === document.activeElement));
+  assert.deepEqual(await deletes(), []);
+  await ask();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await shell.waitFor({ state: "hidden" });
+  assert.deepEqual(await deletes(), []);
+  await ask();
   assert.ok(await confirm.isEnabled());
-  await confirm.click();
-  await page.locator("#action-confirmation").waitFor({ state: "hidden" });
-  const calls = await page.evaluate(() => window.calls.filter(c => c[0] === "DeleteSession"));
-  assert.deepEqual(calls, [["DeleteSession", "b"]]);
+  await confirm.evaluate(el => { el.click(); el.click(); });
+  await page.waitForFunction(() => window.finishDelete);
+  await page.keyboard.press("Escape");
+  assert.ok(await shell.isVisible());
+  assert.deepEqual(await deletes(), [["DeleteSession", "b"]]);
+  await page.evaluate(() => window.finishDelete());
+  await shell.waitFor({ state: "hidden" });
 });
 
 test("iPhone: a successful delete returns to the session list", async t => {
@@ -62,7 +85,7 @@ test("iPhone: a successful delete returns to the session list", async t => {
   await page.locator('[data-session-id="a"].row').click();
   await page.locator("#manage").click();
   await page.locator("#delete").click();
-  await page.locator("#confirm-action").click();
+  await page.locator(".pilot-confirm").getByRole("button", { name: "Delete worktree and session" }).click();
   await page.locator("#action-confirmation").waitFor({ state: "hidden" });
   await page.waitForFunction(() => !document.body.classList.contains("selected"));
 });

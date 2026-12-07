@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.res.Configuration
 import android.os.Bundle
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
 import androidx.webkit.JavaScriptReplyProxy
@@ -26,6 +27,17 @@ class MainActivity : TauriActivity() {
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
 
     val app = setOf("http://tauri.localhost", "https://tauri.localhost")
+    // Wry otherwise goes straight to WebView history or finishes the activity.
+    val rowMenuBack = object : OnBackPressedCallback(false) {
+      override fun handleOnBackPressed() {
+        isEnabled = false
+        webView.evaluateJavascript("window.dispatchEvent(new Event('moomux-android-row-menu-back'))", null)
+      }
+    }
+    onBackPressedDispatcher.addCallback(this, rowMenuBack)
+    WebViewCompat.addWebMessageListener(webView, "moomuxAndroidRowMenuBack", app) { _, message, _, isMainFrame, _ ->
+      if (isMainFrame) rowMenuBack.isEnabled = message.data == "open"
+    }
     // Only the bundled top-level app can subscribe. The reply is the system
     // appearance, and a fresh document subscribes again after host switches.
     WebViewCompat.addWebMessageListener(webView, "moomuxAndroidAppearance", app) { _, message, _, isMainFrame, reply ->

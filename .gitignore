@@ -7,3 +7,4 @@ target/
 __pycache__/
 /src-tauri/gen/schemas/
 .wt-seed-env*.log
+/ui/vendor/row-menu/

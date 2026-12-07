@@ -1,3 +1,4 @@
+@import "./vendor/row-menu/tokens.css";
 :root { color-scheme: light dark; font: 14px -apple-system, system-ui, sans-serif; --edge: color-mix(in srgb, CanvasText 17%, transparent); --muted: color-mix(in srgb, CanvasText 65%, Canvas); }
 * { box-sizing: border-box }
 body { margin: 0; color: CanvasText; background: Canvas }
@@ -199,7 +200,17 @@ dialog { width: min(460px, 94vw); max-height: 85dvh; padding: 18px }
 #computers button:hover { background: color-mix(in srgb, CanvasText 5%, Canvas) }
 .saved-computer { display: flex }
 #computers .computer-action { flex: none; width: auto; color: LinkText }
-#computer-action-title { overflow-wrap: anywhere }
+.computers-content:not([hidden]) { display: contents }
+/* Keep the native modal's inert background while the shared confirmation is open. */
+#chooser.pilot-confirming[open]:modal {
+  overflow: visible;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+#chooser.pilot-confirming[open]:modal::before { content: none }
+#chooser.pilot-confirming[open]:modal::backdrop { background: transparent }
 dialog h2 { margin: 0 0 10px }
 #pairing { overflow-wrap: anywhere }
 dialog label { display: block }
@@ -220,7 +231,6 @@ dialog .buttons { display: flex; gap: 8px; justify-content: flex-end; margin: 8p
 .mac-settings:not(:has(dialog:modal)) #notice[data-native-notice] { opacity: 0 }
 #notice-history h2 { margin-bottom: 10px }
 #notice-history ol { list-style: none; max-height: 50dvh; overflow: auto; margin: 0 0 12px; padding: 0 }
-#notice-history ol:empty { display: none }
 #notice-history li { padding: 8px 0 }
 #notice-history li + li { border-top: 1px solid var(--edge) }
 #notice-history :is(time, .notice-history-empty) { color: var(--muted) }

@@ -1,9 +1,10 @@
 import "./folder-controls.css";
 import "./iphone-editing.css";
+import { confirmInDialog } from "./pilot-confirmation.js";
 
 export function folderControls({ $, mac, state, call, refresh, hideSurface }) {
   const sheet = $("folder-controls"), form = $("folder-form"), input = $("folder-name");
-  const close = $("folder-close"), remove = $("folder-confirm-delete"), save = $("folder-save");
+  const close = $("folder-close"), save = $("folder-save");
   let target, pending = false;
   let completed = new Set();
   function updateSave() {
@@ -31,7 +32,6 @@ export function folderControls({ $, mac, state, call, refresh, hideSurface }) {
     target = { kind, name, project };
     completed = new Set();
     sheet.removeAttribute("data-folder-edit");
-    remove.hidden = true;
     close.textContent = "Close";
     $("folder-error").textContent = "";
     hideSurface(true);
@@ -54,9 +54,9 @@ export function folderControls({ $, mac, state, call, refresh, hideSurface }) {
     controls.forEach(c => { c.disabled = true; });
     $("folder-error").textContent = "";
     try {
-      await action();
+      const changed = await action();
       sheet.close();
-      refresh();
+      if (changed !== false) refresh();
     } catch (error) { $("folder-error").textContent = String(error); }
     finally {
       pending = false;
@@ -82,17 +82,24 @@ export function folderControls({ $, mac, state, call, refresh, hideSurface }) {
   $("folder-rename").onclick = () => edit(false);
   $("folder-archive").onclick = () => archive(true);
   $("folder-unarchive").onclick = () => archive(false);
-  const deleteFolder = () => run(() => call("DeleteFolder", { name: target.name }));
-  $("folder-delete").onclick = () => {
-    const n = (state().sessions || []).filter(s => s.folder === target.name).length;
-    $("folder-commands").hidden = true;
-    $("folder-title").textContent = `Delete folder “${target.name}”?`;
-    $("folder-scope").textContent = `${n ? `${n} session${n === 1 ? "" : "s"} lose${n === 1 ? "s" : ""} this folder` : "No sessions are in it"}, across every project. They are filed back at the top level. No session, worktree or branch is removed.`;
-    remove.hidden = false;
-    close.textContent = "Cancel";
-    close.focus();
-  };
-  remove.onclick = deleteFolder;
+  $("folder-delete").onclick = () => run(async () => {
+    const { name } = target;
+    const memberIds = () => (state().sessions || []).filter(s => s.folder === name).map(s => s.id).sort();
+    const ids = memberIds();
+    const n = ids.length;
+    const title = `Delete folder “${name}”?`;
+    const description = `${n ? `${n} session${n === 1 ? "" : "s"} lose${n === 1 ? "s" : ""} this folder` : "No sessions are in it"}, across every project. They are filed back at the top level. No session, worktree or branch is removed.`;
+    const savedFolder = Object.hasOwn(state().folders || {}, name);
+    const confirmed = await confirmInDialog(sheet, {
+      title, description, confirmLabel: "Delete", destructive: true, trigger: $("folder-delete"),
+      presentation: mac ? "desktop" : "mobile",
+    });
+    if (confirmed !== true || !sheet.open) return false;
+    if (!state().online) throw Error("Computer disconnected.");
+    if ((savedFolder && !Object.hasOwn(state().folders || {}, name)) || JSON.stringify(ids) !== JSON.stringify(memberIds()))
+      throw Error("This folder changed. Review again before deleting.");
+    await call("DeleteFolder", { name });
+  });
   input.oninput = updateSave;
   form.onsubmit = event => {
     event.preventDefault();

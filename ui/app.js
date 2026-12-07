@@ -10,7 +10,7 @@ import "./style.css";
 import "./iphone-terminal-type.css";
 import "./iphone-sheets.css";
 import "./mac-dialogs.css";
-import { installNotices } from "./notices.js";
+import { mountRecentMessages } from "./vendor/row-menu/recent-messages.js";
 import { installForms } from "./forms.js";
 import { autofocusNewSession, installDesktopSettings, mergeRightLinks } from "./mac-settings.js";
 import { installCoreSettings } from "./mac-core-settings.js";
@@ -35,8 +35,10 @@ import { drawBadge, sessionBadges } from "./session-badges.js";
 import { installOrganization } from "./file-reorder.js";
 import { installProjectDrag, projectGroupsInOrder } from "./mac-project-drag.js";
 import { checkWords, copyText, installMacInspector, webTag } from "./mac-inspector.js";
-import { installMacSessionCommands, sessionShortcutAllowed } from "./mac-session-commands.js";
-import { installMacRowMenu } from "./mac-row-menu.js";
+import { installMacSessionCommands, sessionShortcutAllowed, workspaceMenuOpen } from "./mac-session-commands.js";
+import { installPilotMenu } from "./pilot-row-menu.js";
+import { createRowMenu, mountPhoneRowMenu } from "./vendor/row-menu/menu.js";
+import { confirmInDialog } from "./pilot-confirmation.js";
 import { installBaseBranchBlame, installMacAlert } from "./mac-refusals.js";
 import { installSessionEdit } from "./session-edit.js";
 import { activateMacTerminalLink, installMacTerminalLinks, macTerminalFileReader } from "./mac-terminal-links.js";
@@ -50,16 +52,18 @@ import { installAndroidSelectSheets } from "./android-select-sheet.js";
 import { installPhoneSelection } from "./phone-selection.js";
 import { installMacXtermSwipe } from "./mac-xterm-swipe.js";
 import { installDesktopToolbar } from "./mac-toolbar.js";
+import { mountToolbarRefresh } from "./vendor/row-menu/menu.js";
 import { installParkedAttach } from "./parked-attach.js";
 import { installSessionBatch } from "./session-batch.js";
 import { installPullRefresh } from "./phone-pull-refresh.js";
 import { normalizeHost } from "./host.js";
+import { mountComputers } from "./vendor/row-menu/computers.js";
 import { checkAppUpdate } from "./app-update.js";
 import { importSwiftSettings } from "./swift-import.js";
 
 const { invoke, Channel } = window.__TAURI__.core;
 const $ = id => document.getElementById(id);
-const notices = installNotices($("notice"), $("notice-history"), () => pane);
+const notices = mountRecentMessages($("recent-messages-root"), () => pane);
 const updateListState = sessionListState($("list-state"), () => sessionAction("Config"), draw,
   window.moomuxDesktop && /\bMacintosh\b/.test(navigator.userAgent) ? () => openDesktopSettings() : undefined);
 const host = (localStorage.getItem("host") || "").trim();
@@ -80,12 +84,23 @@ const updateCoreSettings = desktop ? installCoreSettings(sessionAction, readThem
   macDesktop && !host && window.moomuxLocalSocket ? () => invoke("choose_project_folder") : null) : null;
 const openTag = url => invoke("open_inspector_tag", {url, mergeRight:mergeRightLinks()});
 const openRowTag = macDesktop && (url => openTag(url).catch(error => showNotice(String(error))));
+const macMenu = macDesktop && createRowMenu();
+let macMenuOccludedPane;
+function setMacMenuBounds(rects) {
+  const target = rects.length ? pane : null;
+  // Selection may have switched panes before the Inspector dismisses its menu.
+  if (target !== macMenuOccludedPane) macMenuOccludedPane?.setOcclusions?.([]);
+  target?.setOcclusions?.(rects);
+  macMenuOccludedPane = target;
+  requestAnimationFrame(() => updateSessionCommands?.());
+}
 const desktopInspector = desktop && installMacInspector($, sessionAction, macDesktop ? openTag : null,
   macDesktop && !host && window.moomuxLocalSocket ? options => invoke("open_local_diff_tool", options) : null,
   macDesktop, macDesktop ? {
     plain: session => folds.config.projects?.[session.project]?.kind === "plain",
     hint: showHint, mergeRight: mergeRightAvailable, openMergeRight: session => openMergeRight(session),
     renderer: id => panes.get(id)?.rendererLabel,
+    linkMenu: macMenu, onLinkMenuBounds: setMacMenuBounds,
   } : {});
 // Swift's installedMergeRightLink: the PR link, else the ticket's, when an installed app opens it.
 // The native side owns the check; keep its answer per tag pair so menus can stay synchronous.
@@ -253,7 +268,7 @@ const macBatch = macDesktop ? installSessionBatch({
   modeChanged: () => updateSessionCommands?.(),
 }) : null;
 const folderHeader = supportsLenses ? folderControls({
-  $, mac: desktop, state: () => ({ online: online && !switching, sessions: snapshot.sessions }),
+  $, mac: desktop, state: () => ({ online: online && !switching, sessions: snapshot.sessions, folders: folds.config.folders }),
   call: sessionAction, refresh: () => refreshListConfig(true), hideSurface: hidden => pane?.hide?.(hidden),
 }) : heading => heading;
 function matchesFilter(session, query, archived) {
@@ -278,7 +293,7 @@ if (macDesktop) installProjectDrag({
   list: $("sessions"), enabled: () => online && !switching && !snapshot.err && !macBatch.active,
   config: () => folds.config, call: sessionAction, refresh: () => refreshListConfig(true), notice: showNotice,
 });
-const refreshMacMenu = macDesktop && installMacRowMenu($("sessions"),
+const refreshMacMenu = macDesktop && installPilotMenu($("sessions"),
   id => online && !switching && snapshot.sessions?.find(s => s.id === id),
   session => {
     const { id } = session;
@@ -344,7 +359,7 @@ const refreshMacMenu = macDesktop && installMacRowMenu($("sessions"),
         run: () => detachPane(id) }] : []),
       command("Kill tmux", "kill", "end"), command("Delete Session…", "delete", "end"),
     ];
-  }, showAlert, rects => pane?.setOcclusions?.(rects));
+  }, showAlert, setMacMenuBounds, { menu: macMenu });
 let sidebarSteps = {};
 let folderFirst = localStorage.getItem("folderFirst") === "true";
 function updateSidebarSteps(groups) {
@@ -484,11 +499,16 @@ if (macDesktop) {
     lens.click();
   });
 }
-if (phoneClient) installRowActions($("sessions"), {
-  lookup: id => online && !switching && snapshot.sessions?.find(s => s.id === id),
+// A selected session leaves the list interactive in the wide phone layout.
+const phoneRowSession = id => online && !switching && !phoneBatch?.active &&
+  snapshot.sessions?.find(s => s.id === id);
+const phoneRowActions = phoneClient && installRowActions($("sessions"), {
+  lookup: phoneRowSession,
   details: id => selectSession(id, { detailsOnly: true }), call: sessionAction, notice: showNotice,
   gitActions: phoneGitActions, runGit: runPhoneGit,
 });
+const refreshPhoneRowMenu = phoneClient ?
+  installPilotMenu($("sessions"), phoneRowSession, phoneRowActions, showNotice, undefined, { phone: true }) : null;
 if (android) installAndroidAppearance();
 applyAppearance();
 if (android) installAndroidSelectSheets();
@@ -503,7 +523,6 @@ if (ios || android) {
   addEventListener("pointerdown", e => root.classList.toggle("touch-input", e.pointerType !== "mouse"), true);
   // Tab, not any key: on-screen keyboards send keydown while typing too.
   addEventListener("keydown", e => { if (e.key === "Tab") root.classList.remove("touch-input"); }, true);
-  installPhoneDrawers();
 }
 if ((ios || android) && window.visualViewport) {
   const viewport = window.visualViewport;
@@ -608,12 +627,21 @@ function updateInspector(forceSummary = false) {
   desktopInspector(!$("placeholder").hidden && session, snapshot.views[selected], online && !switching, forceSummary);
 }
 
-async function refreshWorkspace(button) {
+let refreshingWorkspace = false;
+async function refreshWorkspace() {
+  if (refreshingWorkspace || switching) return;
+  refreshingWorkspace = true;
   const original = pane;
+  const button = $(desktop ? "mac-refresh" : "phone-refresh");
+  button?.setAttribute("aria-busy", "true");
   try {
     await Promise.all([invoke("refresh_watch", {host}), refreshListConfig?.(true)]);
     updateInspector(true);
   } catch (error) { showNotice(String(error)); }
+  finally {
+    refreshingWorkspace = false;
+    button?.removeAttribute("aria-busy");
+  }
   if (original && pane === original && document.activeElement === button) pane.hide(false);
 }
 
@@ -630,7 +658,7 @@ if (desktop) {
     info.removeAttribute("aria-keyshortcuts");
   }
   info.onclick = () => {
-    if (!pane || info.hidden || info.disabled || document.querySelector("dialog[open], .mac-row-menu:not([hidden])")) return;
+    if (!pane || info.hidden || info.disabled || workspaceMenuOpen()) return;
     infoInstance = infoInstance ? null : pane.instance;
     updateInspector();
     pane.hide(false); // Keep the attached renderer as the keyboard target.
@@ -639,7 +667,7 @@ if (desktop) {
     if ((window.moomuxNativeMacMenus && window.webkit?.messageHandlers?.moomuxSessionMenu) ||
         event.key.toLowerCase() !== "i" || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
         event.defaultPrevented || event.isComposing || info.hidden || info.disabled ||
-        document.querySelector("dialog[open], .mac-row-menu:not([hidden])")) return;
+        workspaceMenuOpen()) return;
     const focus = document.activeElement;
     if (!focus.closest("#terminal .xterm-helper-textarea") &&
         (focus.closest("input, textarea, select, iframe") || focus.isContentEditable)) return;
@@ -878,6 +906,7 @@ function draw() {
     phoneBatch?.refresh();
     updateSessionCommands?.();
     if (macDesktop) refreshMacMenu();
+    refreshPhoneRowMenu?.();
     return;
   }
   listSignature = signature;
@@ -954,6 +983,7 @@ function draw() {
         row.setAttribute("aria-haspopup", "menu");
         row.setAttribute("aria-keyshortcuts", "Shift+F10 ContextMenu");
       }
+      if (refreshPhoneRowMenu && online) row.setAttribute("aria-keyshortcuts", "Shift+F10 ContextMenu");
       row.onclick = event => {
         if (macDesktop && (event.metaKey || event.shiftKey) && online) return macBatch.pick(id, event.shiftKey);
         // A phone row is a direct request for its terminal when the session is live.
@@ -990,6 +1020,16 @@ function draw() {
           detailsButton.onclick = () => selectSession(id, { detailsOnly: true });
           group.append(detailsButton);
         }
+        if (refreshPhoneRowMenu) {
+          const more = document.createElement("button");
+          more.type = "button";
+          more.className = "phone-row-more";
+          more.textContent = "⋯";
+          more.setAttribute("aria-label", `Actions for ${name}`);
+          more.setAttribute("aria-haspopup", "menu");
+          more.setAttribute("aria-expanded", "false");
+          group.append(more);
+        }
         group.append(organization.reorderHandle(name));
         container.append(group);
       } else {
@@ -1003,6 +1043,7 @@ function draw() {
   phoneBatch?.refresh();
   updateSessionCommands?.();
   if (macDesktop) refreshMacMenu();
+  refreshPhoneRowMenu?.();
   if (focusedHeader) {
     const match = [...$("sessions").querySelectorAll(".list-disclosure")].find(el => el.dataset.foldKey === focusedHeader);
     match?.focus({ preventScroll: true });
@@ -1653,7 +1694,7 @@ if (phoneClient) {
   };
   $("pane-computer").onclick = () => {
     $("manage-sheet").close();
-    chooseComputer();
+    chooseComputer($("manage"));
   };
   $("pane-detach").onclick = () => {
     $("manage-sheet").close();
@@ -1711,7 +1752,7 @@ if (phoneListToolbar) {
   options.id = "phone-list-options";
   options.popover = "auto";
   options.setAttribute("role", "group");
-  options.setAttribute("aria-label", "List filters");
+  options.setAttribute("aria-label", "List options");
   options.addEventListener("beforetoggle", event => {
     if (event.newState === "open")
       options.style.setProperty("--phone-list-menu-top", `${menu.getBoundingClientRect().bottom}px`);
@@ -1775,7 +1816,12 @@ if (phoneListToolbar) {
     state: () => ({online: online && !switching && !snapshot.err, snapshot}),
     call: sessionAction, notice: showNotice, hidePane: hidden => pane?.hide?.(hidden)
   });
-  installPullRefresh($("sessions"), () => refreshWorkspace());
+  const refreshSlot = document.createElement("span");
+  recent.before(refreshSlot);
+  mountToolbarRefresh(refreshSlot, {
+    id: "phone-refresh", label: "Refresh Sessions", onClick: refreshWorkspace,
+  });
+  installPullRefresh($("sessions"), refreshWorkspace, () => refreshingWorkspace);
   // A visible sign that Archived Only is on; the Mac tints its toolbar button instead.
   const archivedChip = document.createElement("button");
   archivedChip.id = "phone-archived-chip";
@@ -1813,23 +1859,25 @@ function computerLabel(target) {
 }
 function saveComputer(target) {
   if (computers.has(target)) return;
+  localStorage.setItem("computers", JSON.stringify([...computers, target]));
   computers.add(target);
-  localStorage.setItem("computers", JSON.stringify([...computers]));
   syncPhoneRefreshHosts();
 }
 function removeComputer(target) {
-  if (iosClient) invoke("sweep_phone_browsers", { host: target, sessions: [] }).catch(error => showNotice(String(error)));
   localStorage.setItem("computers", JSON.stringify([...computers].filter(saved => saved !== target)));
   computers.delete(target);
-  syncPhoneRefreshHosts();
   localStorage.removeItem(`computer-name:${target}`);
   localStorage.removeItem(`computer-nickname:${target}`);
+  syncPhoneRefreshHosts();
+  if (iosClient) invoke("sweep_phone_browsers", { host: target, sessions: [] }).catch(error => showNotice(String(error)));
+  syncComputersView();
 }
 async function switchComputer(target, forgotten, fromNotice = false) {
   if (switching) return;
+  if (target && !computers.has(target)) return;
   if (target === activeComputer) {
     dismissComputerMenu();
-    $("chooser").close();
+    computersView.close();
     return;
   }
   if (phoneClient && phoneBusy.length) {
@@ -1837,11 +1885,13 @@ async function switchComputer(target, forgotten, fromNotice = false) {
     return;
   }
   switching = true;
+  computersView.setBusy(true);
+  if (phoneListToolbar) $("phone-computer-menu").setAttribute("aria-busy", "true");
   refreshManageActions?.();
   if (sessionEdit) sessionEdit.update();
   updateInspector();
-  for (const control of computerControls()) control.disabled = true;
   try {
+    const previousHost = localStorage.getItem("host");
     if (!fromNotice && phoneNotices) await phoneNotices.cancelPending();
     await invoke("switch_computer", {host: target});
     try {
@@ -1849,179 +1899,149 @@ async function switchComputer(target, forgotten, fromNotice = false) {
       if (forgotten) removeComputer(forgotten);
     } catch (error) {
       await invoke("switch_computer", {host});
-      if (forgotten && localStorage.getItem("host") === target) localStorage.setItem("host", host);
-      watch();
+      try {
+        if (localStorage.getItem("host") !== previousHost) {
+          if (previousHost === null) localStorage.removeItem("host");
+          else localStorage.setItem("host", previousHost);
+        }
+      } finally {
+        if (host || localSocket) watch();
+      }
       throw error;
     }
     location.reload();
     return true;
   } catch (error) {
     switching = false;
+    computersView.setBusy(false);
+    if (phoneListToolbar) $("phone-computer-menu").removeAttribute("aria-busy");
     updateInspector();
-    for (const control of computerControls()) control.disabled = false;
-    updateManualAddress();
     alert(`Could not switch computer: ${error}`);
     if (ios && !desktop) window.dispatchEvent(new Event("moomux-pairing-ready"));
   }
 }
-function computerControls() {
-  return document.querySelectorAll("#chooser :is(button, input), #phone-computer-menu button");
-}
-
 function dismissComputerMenu() {
   const menu = $("phone-computer-menu");
   if (!menu.matches(":popover-open")) return;
   menu.hidePopover();
   $("computer").focus({ preventScroll: true });
 }
-function editComputer(target, rename) {
-  const dialog = $("computer-action");
-  const nickname = $("computer-nickname");
-  $("computer-action-title").textContent = rename ? "Rename" : `Forget ${computerLabel(target)}?`;
-  $("nickname-label").hidden = !rename;
-  $("forget-help").hidden = rename;
-  $("computer-action-save").textContent = rename ? "Save" : "Forget";
-  $("computer-action-save").dataset.action = rename ? "rename" : "forget";
-  nickname.value = localStorage.getItem(`computer-nickname:${target}`) || "";
-  nickname.placeholder = localStorage.getItem(`computer-name:${target}`) || target;
-  $("computer-action-cancel").onclick = () => dialog.close();
-  dialog.querySelector("form").onsubmit = event => {
-    event.preventDefault();
-    dialog.close();
-    if (rename) {
-      localStorage.setItem(`computer-nickname:${target}`, nickname.value.trim());
-      syncPhoneRefreshHosts();
-      if (target === activeComputer && online) showSessionCount();
-    } else if (target === activeComputer) {
-      switchComputer([...computers].find(saved => saved !== target) || "", target);
-      return;
-    } else {
-      removeComputer(target);
+const computersView = mountComputers($("computers-root"), { edit: phoneClient, scan: iosClient }, {
+  normalizeAddress: normalizeHost,
+  confirm: confirmInDialog,
+  notice: showNotice,
+  switch: switchComputer,
+  hidePane: () => pane?.hide(true),
+  resumePane() {
+    if (!pane || switching || document.querySelector("dialog[open]")) return false;
+    pane.hide(false);
+    return true;
+  },
+  saveAddress(target) {
+    saveComputer(target);
+    syncComputersView();
+    // An attached terminal stays on its computer until the user selects a row.
+    return phoneClient && !pane;
+  },
+  rename(target, nickname) {
+    if (switching || !computers.has(target)) return;
+    localStorage.setItem(`computer-nickname:${target}`, nickname);
+    syncPhoneRefreshHosts();
+    if (target === activeComputer && online) showSessionCount();
+    syncComputersView();
+  },
+  forget(target) {
+    if (switching || !computers.has(target)) return;
+    if (target === activeComputer) {
+      return switchComputer([...computers].find(saved => saved !== target) || "", target);
     }
-    drawComputers();
-  };
-  dialog.showModal();
-  (rename ? nickname : $("computer-action-cancel")).focus();
-}
-function drawComputers() {
+    removeComputer(target);
+  },
+  scan: (current, reportError) => schedulePairing(() => readPairingScan(current, reportError)),
+  openTailscale: event => invoke("open_external_url", { url: event.currentTarget.href })
+    .catch(error => showNotice(String(error))),
+});
+if (ios || android) installPhoneDrawers();
+syncComputersView();
+
+function syncComputersView() {
   updatePhoneComputerTitle();
-  const items = document.createDocumentFragment();
-  for (const target of localSocket ? ["", ...computers] : computers) {
-    const row = document.createElement("button");
-    row.textContent = computerLabel(target);
-    row.dataset.host = target;
-    row.setAttribute("aria-label", row.textContent);
-    row.setAttribute("aria-current", String(target === activeComputer));
-    row.onclick = () => switchComputer(target);
-    if (phoneClient) {
-      const group = document.createElement("div");
-      group.className = "saved-computer";
-      group.append(row);
-      for (const action of ["Rename", "Forget"]) {
-        const control = document.createElement("button");
-        control.className = "computer-action";
-        control.textContent = action;
-        control.setAttribute("aria-label", `${action} ${row.textContent}`);
-        control.onclick = () => editComputer(target, action === "Rename");
-        group.append(control);
-      }
-      items.append(group);
-    } else items.append(row);
-  }
-  $("computers").replaceChildren(items);
+  const endpoints = localSocket ? ["", ...computers] : [...computers];
+  computersView.update(endpoints.map(endpoint => ({
+    endpoint,
+    label: computerLabel(endpoint),
+    active: endpoint === activeComputer,
+    nickname: localStorage.getItem(`computer-nickname:${endpoint}`) || "",
+    advertisedName: localStorage.getItem(`computer-name:${endpoint}`) || endpoint,
+  })));
 }
-function openComputerChooser(page) {
-  pane?.hide(true);
-  const chooser = $("chooser");
-  chooser.dataset.phonePage = page;
-  const managing = page === "manage";
-  $("computers-title").textContent = page === "add" ? "Add computer" : "Computers";
-  $("computers").hidden = page === "add";
-  $("phone-computer-manage").hidden = !managing;
-  $("add-computer-heading").hidden = page !== "combined";
-  $("qr-scan").hidden = managing || !iosClient;
-  $("connection").hidden = managing;
-  $("cancel").textContent = page === "add" ? "Cancel" : "Close";
-  $("scan-error").textContent = "";
-  $("connection").reset();
-  updateManualAddress();
-  drawComputers();
-  chooser.scrollTop = 0;
-  if (!chooser.open) chooser.showModal();
-  if (page === "add") $(iosClient ? "scan-qr" : "host").focus({ preventScroll: true });
-}
-function chooseComputer() {
+function chooseComputer(trigger) {
   if (switching || document.querySelector("dialog[open]")) return;
-  openComputerChooser("combined");
+  return computersView.open("combined", trigger ?? $("mac-workspace-options") ?? document.activeElement);
 }
 if (phoneListToolbar) {
   const trigger = $("computer");
   const menu = $("phone-computer-menu");
+  const back = window.moomuxAndroidRowMenuBack;
+  let unmount;
   trigger.popoverTargetElement = menu;
+  trigger.setAttribute("aria-haspopup", "menu");
   menu.addEventListener("beforetoggle", event => {
-    if (event.newState !== "open") return;
-    if (switching) {
-      event.preventDefault();
+    if (event.newState === "open") {
+      if (switching) event.preventDefault();
+      else menu.style.setProperty("--computer-menu-top", `${trigger.getBoundingClientRect().top + 12}px`);
       return;
     }
-    menu.style.setProperty("--computer-menu-top", `${trigger.getBoundingClientRect().top + 12}px`);
-    const names = [...computers].map(computerName);
-    const duplicates = new Set(names.filter((name, index) => names.indexOf(name) !== index));
-    $("phone-computer-choices").replaceChildren(...[...computers].map(target => {
-      const row = document.createElement("button");
-      const name = computerName(target);
-      row.textContent = duplicates.has(name) ? computerLabel(target) : name;
-      row.dataset.host = target;
-      row.setAttribute("aria-current", String(target === activeComputer));
-      row.onclick = () => switchComputer(target);
-      return row;
-    }));
+    if (!unmount) return;
+    back?.postMessage("close");
+    unmount();
+    unmount = undefined;
   });
-  $("manage-computers").onclick = () => {
+  menu.addEventListener("toggle", event => {
+    if (event.newState !== "open" || !menu.matches(":popover-open") || unmount) return;
+    const targets = [...computers];
+    const names = targets.map(computerName);
+    const duplicates = new Set(names.filter((name, index) => names.indexOf(name) !== index));
+    const items = targets.map((target, index) => ({
+      type: "checkbox", checked: target === activeComputer,
+      label: duplicates.has(names[index]) ? computerLabel(target) : names[index],
+      onSelect(event) {
+        // Keep the menu available when the write guard or the endpoint refuses.
+        event.preventDefault();
+        if (computers.has(target)) switchComputer(target);
+      },
+    }));
+    if (items.length) items.push({ type: "separator" });
+    items.push({
+      label: "Manage Computers…", class: "manage-computers",
+      glyph: '<svg viewBox="0 0 24 24"><path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6v2h2v1H8v-1h2v-2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v9h16V7Z"/></svg>',
+      onSelect(event) {
+        event.preventDefault();
+        if (switching) return;
+        dismissComputerMenu();
+        computersView.open("manage", trigger);
+      },
+    });
+    unmount = mountPhoneRowMenu(menu, {
+      label: "Choose computer", items, onReady() {}, onClose: dismissComputerMenu,
+    });
+    back?.postMessage("open");
+  });
+  if (back) {
+    window.addEventListener("moomux-android-row-menu-back", dismissComputerMenu);
+    window.addEventListener("pagehide", () => menu.hidePopover());
+  }
+  menu.addEventListener("keydown", event => {
+    if (event.key !== "Tab") return;
+    event.stopPropagation();
     dismissComputerMenu();
-    openComputerChooser("manage");
-  };
-  $("add-computer").onclick = () => openComputerChooser("add");
-  $("close-computers").onclick = () => $("chooser").close();
+  }, true);
 } else {
-  $("computer").onclick = chooseComputer;
+  $("computer").onclick = () => chooseComputer(desktop ? $("mac-workspace-options") : $("computer"));
 }
-$("detail-computer").onclick = chooseComputer;
-$("chooser").addEventListener("cancel", event => { if (switching) event.preventDefault(); });
-$("chooser").addEventListener("close", () => {
-  if (pane) pane.hide(false);
-  else if (phoneListToolbar && $("chooser").dataset.phonePage !== "combined") {
-    $("computer").focus({ preventScroll: true });
-  }
-});
-$("cancel").onclick = () => $("chooser").close();
-function updateManualAddress() {
-  $("host").setCustomValidity("");
-  if (phoneClient) $("save-computer").disabled = !normalizeHost($("host").value);
-}
-$("host").oninput = updateManualAddress;
-$("connection").onsubmit = event => {
-  event.preventDefault();
-  const target = normalizeHost($("host").value);
-  if (!target) {
-    $("host").setCustomValidity("Enter a hostname or IP address, optionally with a port. Use [IPv6]:port for an IPv6 address with a port.");
-    $("host").reportValidity();
-    return;
-  }
-  saveComputer(target);
-  $("connection").reset();
-  updateManualAddress();
-  drawComputers();
-  // A live terminal stays attached until the user explicitly selects a row.
-  if (phoneClient && !pane) {
-    switchComputer(target);
-    return;
-  }
-  $("computers").querySelector(`[data-host="${CSS.escape(target)}"]`)?.focus();
-};
+$("detail-computer").onclick = () => chooseComputer($("detail-computer"));
 
 async function offerPairing(raw) {
-  const dialog = $("pairing");
   let link, title;
   try {
     link = parsePairingLink(raw);
@@ -2029,103 +2049,76 @@ async function offerPairing(raw) {
   } catch (error) { title = error.message; }
   const endpoint = link && (link.host.includes(":") ? `[${link.host}]:${link.port}` : `${link.host}:${link.port}`);
   const target = link && normalizeHost(endpoint);
-  $("pairing-title").textContent = title;
-  $("pairing-address").textContent = link ? (link.port === 45876 ? link.host : endpoint) : "";
-  $("pairing-connect").hidden = !target;
-  // The placeholder is what an empty name falls back to, as in the native app.
-  $("pairing-name-label").hidden = !target || !phoneClient;
-  $("pairing-name").value = "";
-  $("pairing-name").placeholder = link?.name || "";
-  $("pairing-dismiss").textContent = target ? "Cancel" : "OK";
-  dialog.returnValue = "";
-  const closed = new Promise(resolve => dialog.addEventListener("close", resolve, {once: true}));
   const previousPane = pane;
   function resumeTerminal() {
     if (pane === previousPane && !switching && !document.querySelector("dialog[open]")) pane?.hide(false);
   }
-  function dismiss(choice) {
-    dialog.close(choice);
-    if (choice === "connect" && target === activeComputer) $("chooser").close();
-    // WKWebView only reopens xterm's keyboard inside the dismissal gesture.
-    if (choice !== "connect" || target === activeComputer) resumeTerminal();
-  }
-  $("pairing-dismiss").onclick = () => dismiss("cancel");
-  $("pairing-connect").onclick = () => dismiss("connect");
-  dialog.oncancel = event => { event.preventDefault(); dismiss("cancel"); };
   if (!document.querySelector("dialog[open]")) pane?.hide(true);
-  dialog.showModal();
-  await closed;
+  const answer = await computersView.offerPairing({
+    title, valid: Boolean(target), name: link?.name,
+    address: link ? (link.port === 45876 ? link.host : endpoint) : "",
+  }, connected => {
+    if (connected && target === activeComputer) computersView.close();
+    if (!connected || target === activeComputer) resumeTerminal();
+  });
   try {
-    if (target && dialog.returnValue === "connect") {
+    if (answer && !switching) {
       saveComputer(target);
-      localStorage.setItem(`computer-name:${target}`, $("pairing-name").value.trim() || link.name);
+      localStorage.setItem(`computer-name:${target}`, answer.name);
       syncPhoneRefreshHosts();
-      drawComputers();
+      syncComputersView();
       if (target === activeComputer && online) showSessionCount();
       await switchComputer(target);
     }
   } finally {
     // A failed handoff returns to the previous terminal.
-    if (dialog.returnValue === "connect" && target !== activeComputer) resumeTerminal();
+    if (answer && target !== activeComputer) resumeTerminal();
+  }
+}
+
+// A handoff reloads the page. Keep the unoffered part of a native batch
+// across that reload, and revalidate every link before presenting it.
+const pendingPairingKey = "pending-pairing-links";
+let pairingWork = Promise.resolve();
+function schedulePairing(readLinks) {
+  pairingWork = pairingWork.then(async () => {
+    if (switching) return;
+    const queue = JSON.parse(sessionStorage.getItem(pendingPairingKey) || "[]");
+    queue.push(...await readLinks());
+    sessionStorage.setItem(pendingPairingKey, JSON.stringify(queue));
+    while (!switching && queue.length) {
+      const raw = queue.shift();
+      sessionStorage.setItem(pendingPairingKey, JSON.stringify(queue));
+      await offerPairing(raw);
+    }
+    if (!queue.length) sessionStorage.removeItem(pendingPairingKey);
+  }).catch(console.error);
+  return pairingWork;
+}
+
+async function readPairingScan(current, reportError) {
+  if (!current()) return [];
+  try {
+    const raw = (await invoke("scan_pairing_qr"))?.trim();
+    // Never open unrelated codes. A dismissed chooser cannot start pairing.
+    return current() && raw && /^moomux:\/\/connect(?:[/?#]|$)/i.test(raw) ? [raw] : [];
+  } catch (error) {
+    reportError(error);
+    return [];
   }
 }
 
 function listenForPairing() {
-  // A handoff reloads the page. Keep the unoffered part of a native batch
-  // across that reload, and revalidate every link before presenting it.
-  const key = "pending-pairing-links";
-  let work = Promise.resolve();
-  function schedule(readLinks) {
-    work = work.then(async () => {
-      if (switching) return;
-      const queue = JSON.parse(sessionStorage.getItem(key) || "[]");
-      queue.push(...await readLinks());
-      sessionStorage.setItem(key, JSON.stringify(queue));
-      while (!switching && queue.length) {
-        const raw = queue.shift();
-        sessionStorage.setItem(key, JSON.stringify(queue));
-        await offerPairing(raw);
-      }
-      if (!queue.length) sessionStorage.removeItem(key);
-    }).catch(console.error);
-    return work;
-  }
-  const drain = () => schedule(() => invoke("take_pairing_links"));
+  const drain = () => schedulePairing(() => invoke("take_pairing_links"));
   window.addEventListener("moomux-pairing-ready", drain);
-
-  const scan = $("scan-qr");
-  $("qr-scan").hidden = false;
-  $("tailscale-link").hidden = false;
-  $("tailscale-link").onclick = event => {
-    event.preventDefault();
-    invoke("open_external_url", { url: event.currentTarget.href }).catch(error => showNotice(String(error)));
-  };
-  async function readScan() {
-    if (!$("chooser").open || switching) return [];
-    try {
-      const raw = (await invoke("scan_pairing_qr"))?.trim();
-      // A camera also reads unrelated codes. Only pass our own to the
-      // normal validation and confirmation path; never open a scanned URL.
-      return raw && /^moomux:\/\/connect(?:[/?#]|$)/i.test(raw) ? [raw] : [];
-    } catch (error) {
-      $("scan-error").textContent = String(error);
-      return [];
-    }
-  }
-  scan.onclick = async () => {
-    scan.disabled = true;
-    $("scan-error").textContent = "";
-    await schedule(readScan);
-    scan.disabled = switching;
-  };
   // A cold-start URL gets its own confirmation instead of a camera sheet.
   const firstRun = !computers.size && localStorage.getItem("host") === null;
-  scan.disabled = firstRun;
-  schedule(async () => {
+  if (!firstRun) return drain();
+  return schedulePairing(async () => {
     const links = await invoke("take_pairing_links");
-    if (!firstRun || links.length || sessionStorage.getItem(key) || $("host").value) return links;
-    return readScan();
-  }).finally(() => { if (firstRun) scan.disabled = switching; });
+    if (links.length || sessionStorage.getItem(pendingPairingKey) || computersView.hasAddress()) return links;
+    return await computersView.scan(readPairingScan) || [];
+  });
 }
 const phoneBusy = [];
 const busyLabels = { EnsureTmux: "Starting tmux", StartFresh: "Starting fresh", KillTmux: "Killing tmux",
@@ -2223,11 +2216,11 @@ async function start() {
       watch();
     } catch (error) {
       $("status").textContent = `Could not open computer: ${error}`;
-      chooseComputer();
+      await chooseComputer();
     }
   } else {
     $("status").textContent = "Choose a computer to connect.";
-    chooseComputer();
+    await chooseComputer();
   }
   if (iosClient && window.moomuxPhoneRefresh) phoneNotices = installPhoneNotices();
   if (ios && !desktop) listenForPairing();

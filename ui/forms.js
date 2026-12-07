@@ -6,6 +6,7 @@ import { installCreateFields } from "./create-fields.js";
 import { installPromptSnippets } from "./snippets.js";
 import { attachmentPayload } from "./prepare-attachment.js";
 import { installTerminalActions } from "./iphone-terminal-actions.js";
+import { confirmInDialog } from "./pilot-confirmation.js";
 import "./prompt-attach.css";
 import "./iphone-create.css";
 import "./mac-create.css";
@@ -519,45 +520,66 @@ export function installForms({ call, host, selection, canCreate, hideSurface, no
   }
   $("changes").onclick = () => runGit("Diff", () => showChanges(managed));
   const confirmation = $("action-confirmation");
-  const confirm = $("confirm-action");
   const cancel = $("cancel-action");
+  const actionTitle = $("action-title");
+  const actionStatus = $("action-status");
+  const sessionIdentity = session => JSON.stringify([session.project, session.created_at, session.worktree_path, session.tmux_session]);
   let requested;
-  async function askAction(method, session = managed) {
-    if (confirmation.open || mutating) return;
-    if ((desktop || phoneGit) && method === "DeleteSession" && sessionById(session.id)?.protected) {
-      notice(`${session.name} is protected from deletion.`);
-      return;
-    }
-    const request = { method, id: session.id, name: session.name };
-    requested = request;
-    const remove = method === "DeleteSession";
-    $("action-title").textContent = remove ? `Delete ${request.name}?` : `Stop ${request.name}'s agent?`;
-    const fromTerminalActions = manage.open && terminalActions();
-    confirm.textContent = remove ? (fromTerminalActions ? "Delete" : "Delete worktree and session") :
-      (fromTerminalActions ? "Kill tmux" : "Stop agent");
-    confirm.disabled = remove;
-    cancel.disabled = false;
-    error(confirmation, "");
-    $("hazards").textContent = remove ? "Checking worktree status…" :
-      "Its tmux session ends. The worktree and branch stay." + (fromTerminalActions ? " Attach starts it again." : "");
-    confirmation.showModal();
-    if (!remove) return;
+  async function deleteWarning({ id, name }) {
+    const consequence = `This deletes ${name}, its worktree and branch.`;
     try {
-      const [status, summary] = await Promise.all(["WorktreeStatus", "ChangeSummary"].map(m => call(m, { id: request.id })));
-      if (requested !== request || !confirmation.open) return;
+      const [status, summary] = await Promise.all(["WorktreeStatus", "ChangeSummary"].map(m => call(m, { id })));
       const hazards = [];
       if (!status.ok) hazards.push("Worktree status is unknown.");
       if (status.dirty) hazards.push(`${summary.files || "Some"} changed file${summary.files === 1 ? "" : "s"}.`);
       if (status.unpushed) hazards.push(`${summary.commits || "Some"} unpushed commit${summary.commits === 1 ? "" : "s"}.`);
-      hazards.push(`This deletes ${request.name}, its worktree and branch.`);
-      $("hazards").textContent = hazards.join(" ");
-      confirm.disabled = false;
+      return [...hazards, consequence].join(" ");
+    } catch {
+      // Swift keeps Delete enabled and warns instead of blocking.
+      return `Couldn't check ${name}'s worktree for uncommitted or unpushed work. Anything not pushed is lost. ${consequence}`;
+    }
+  }
+  function actionError(message) {
+    actionStatus.textContent = "";
+    cancel.textContent = "Close";
+    cancel.disabled = false;
+    error(confirmation, message);
+    cancel.focus({ preventScroll: true });
+  }
+  async function askAction(method, session = managed) {
+    if (!session || confirmation.open || mutating || confirmation.classList.contains("pilot-confirming")) return;
+    const remove = method === "DeleteSession";
+    if ((desktop || phoneGit) && remove && sessionById(session.id)?.protected) {
+      notice(`${session.name} is protected from deletion.`);
+      return;
+    }
+    const request = { method, id: session.id, name: session.name, identity: sessionIdentity(session) };
+    requested = request;
+    const title = remove ? `Delete ${request.name}?` : `Stop ${request.name}'s agent?`;
+    const fromTerminalActions = manage.open && terminalActions();
+    const confirmLabel = remove ? (fromTerminalActions ? "Delete" : "Delete worktree and session") :
+      (fromTerminalActions ? "Kill tmux" : "Stop agent");
+    const trigger = document.activeElement;
+    actionTitle.textContent = remove ? "Delete Session" : "Stop Agent";
+    actionStatus.textContent = remove ? "Checking worktree status…" : "Opening confirmation…";
+    cancel.textContent = "Cancel";
+    cancel.disabled = false;
+    error(confirmation, "");
+    confirmation.showModal();
+    const description = remove ? await deleteWarning(request) :
+      "Its tmux session ends. The worktree and branch stay." + (fromTerminalActions ? " Attach starts it again." : "");
+    const current = () => requested === request && confirmation.open;
+    if (!current()) return;
+    actionStatus.textContent = "Opening confirmation…";
+    try {
+      const confirmed = await confirmInDialog(confirmation, {
+        title, description, confirmLabel, destructive: true, trigger, presentation: phoneGit ? "mobile" : "desktop",
+      });
+      if (!current()) return;
+      if (confirmed !== true) return confirmation.close();
+      await commitAction(request);
     } catch (e) {
-      if (requested === request && confirmation.open) {
-        // Swift keeps Delete enabled and warns instead of blocking.
-        $("hazards").textContent = `Couldn't check ${request.name}'s worktree for uncommitted or unpushed work. Anything not pushed is lost. This deletes ${request.name}, its worktree and branch.`;
-        confirm.disabled = false;
-      }
+      if (current()) actionError(String(e));
     }
   }
   $("delete").onclick = () => {
@@ -578,28 +600,27 @@ export function installForms({ call, host, selection, canCreate, hideSurface, no
     $("detail-park").onclick = () => askAction("KillTmux", selection());
     $("detail-delete").onclick = () => askAction("DeleteSession", selection());
   }
-  cancel.onclick = () => confirmation.close();
+  cancel.onclick = () => { if (!mutating) confirmation.close(); };
   confirmation.addEventListener("cancel", event => { if (mutating) event.preventDefault(); });
-  confirm.onclick = async () => {
-    if (!confirmation.open || confirm.disabled || mutating) return;
-    const { method, id, name } = requested;
+  async function commitAction({ method, id, name, identity }) {
+    if (mutating) return;
     const current = selection();
     // Delete acts on the session that was asked about, which a Mac row menu
     // may not have selected. Other actions still follow the selection.
     const del = method === "DeleteSession";
-    if ((desktop || phoneGit) && del && sessionById(id)?.protected) {
-      confirm.disabled = true;
-      error(confirmation, "This session is protected from deletion.");
+    const target = del ? sessionById(id) : reviewTarget(id);
+    if ((desktop || phoneGit) && del && target?.protected) {
+      actionError("This session is protected from deletion.");
       return;
     }
-    if (!(del ? sessionById(id) : reviewTarget(id)) || (!del && current?.id !== id) ||
+    if (!target || identity !== sessionIdentity(target) || (!del && current?.id !== id) ||
         (method === "KillTmux" && current.state === "parked")) {
-      confirm.disabled = true;
-      error(confirmation, "This session is no longer available for that action.");
+      actionError("This session is no longer available for that action.");
       return;
     }
     mutating = true;
-    cancel.disabled = confirm.disabled = true;
+    cancel.disabled = true;
+    actionStatus.textContent = del ? "Deleting session…" : "Stopping agent…";
     try {
       const result = await call(method, { id });
       if (method === "DeleteSession") notice(result.hint || `Deleted ${name}`);
@@ -607,13 +628,12 @@ export function installForms({ call, host, selection, canCreate, hideSurface, no
       manage.close();
       if (method === "DeleteSession") onDeleted?.(id);
     } catch (e) {
-      error(confirmation, String(e));
-      confirm.disabled = false;
+      actionError(String(e));
     } finally {
       cancel.disabled = false;
       mutating = false;
     }
-  };
+  }
   return { showChanges, askDelete: session => askAction("DeleteSession", session),
     openTerminalFile: (id, path, reply) => openFile(id, path, path, "‹ Terminal", reply) };
 }

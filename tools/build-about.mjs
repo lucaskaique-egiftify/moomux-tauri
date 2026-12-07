@@ -10,7 +10,8 @@ const config = json("src-tauri/tauri.conf.json");
 const sections = [section("Moomux and terminal palettes", license)];
 for (const [path, entry] of Object.entries(json("package-lock.json").packages)) {
   // The Mermaid build tool also copies this dev dependency's renderer into dist.
-  if (!path || (entry.dev && path !== "node_modules/@mermaid-js/tiny")) continue;
+  // A link entry points at another entry in this lockfile, which carries the details.
+  if (!path || entry.link || (entry.dev && path !== "node_modules/@mermaid-js/tiny")) continue;
   const pkg = json(`${path}/package.json`);
   const files = readdirSync(path).filter(name => /^(licen[cs]e|copying|notice|third_party_notices)([.-]|$)/i.test(name));
   let text = files.map(file => read(`${path}/${file}`)).join("\n\n");
@@ -26,6 +27,7 @@ for (const [path, entry] of Object.entries(json("package-lock.json").packages)) 
 }
 sections.push(section("Symbols Nerd Font Mono (Nerd Fonts 3.4.0) · MIT", read("ui/fonts/SymbolsNerdFont-LICENSE.txt")));
 sections.push(section("Apple native components", read("ui/apple-native-notices.txt")));
+sections.push(section("Row menu dependencies", read("ui/vendor/row-menu/LICENSE.md")));
 if (process.env.MOOMUX_BUNDLE_GHOSTTY === "1") {
   const directory = "native/ghostty";
   sections.push(

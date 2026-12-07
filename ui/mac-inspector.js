@@ -78,73 +78,38 @@ export function copyText(value) {
   }
 }
 
-function installLinkCopyMenu(fields, onError) {
-  const menu = document.createElement("div");
-  // Use the Mac context-menu style and the same native shortcut guard.
-  menu.className = "mac-row-menu";
-  menu.setAttribute("role", "menu");
-  menu.setAttribute("aria-label", "Link actions");
-  menu.hidden = true;
-  const copy = document.createElement("button");
-  copy.type = "button";
-  copy.setAttribute("role", "menuitem");
-  copy.textContent = "Copy Link";
-  menu.append(copy);
-  document.body.append(menu);
-  let source;
-
-  function close(restoreFocus = false) {
-    if (!source) return;
-    const button = source;
-    source = null;
-    menu.hidden = true;
-    if (restoreFocus) button.focus({ preventScroll: true });
-  }
-
-  function open(button, x, y) {
-    source = button;
-    menu.hidden = false;
-    menu.style.left = `${Math.max(0, Math.min(x, innerWidth - menu.offsetWidth))}px`;
-    menu.style.top = `${Math.max(0, Math.min(y, innerHeight - menu.offsetHeight))}px`;
-    copy.focus({ preventScroll: true });
-  }
-
-  fields.addEventListener("contextmenu", event => {
+function installLinkCopyMenu(fields, menu, onBounds, onError) {
+  let active = false;
+  function open(event, keyboard) {
     const button = event.target.closest(".inspector-link:enabled");
-    if (!button) return;
+    if (!button || event.defaultPrevented) return;
     event.preventDefault();
-    open(button, event.clientX, event.clientY);
-  });
+    const value = button.textContent;
+    menu.open({
+      label: "Link actions", keyboard: true, onBounds,
+      anchor() {
+        if (!keyboard) return new DOMRect(event.clientX, event.clientY, 0, 0);
+        const rect = button.getBoundingClientRect();
+        return new DOMRect(rect.left, rect.bottom, 0, 0);
+      },
+      items: [[{ label: "Copy Link", async onSelect() {
+        if (!fields.contains(button) || button.disabled) return;
+        menu.close(true);
+        try { await copyText(value); }
+        catch { if (button.getClientRects().length) onError("Couldn’t copy the link."); }
+      } }]],
+      onClose(restore) {
+        active = false;
+        if (restore) button.focus({ preventScroll: true });
+      },
+    });
+    active = true;
+  }
+  fields.addEventListener("contextmenu", event => open(event, false));
   fields.addEventListener("keydown", event => {
-    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
-    const button = event.target.closest(".inspector-link:enabled");
-    if (!button) return;
-    event.preventDefault();
-    const rect = button.getBoundingClientRect();
-    open(button, rect.left, rect.bottom);
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) open(event, true);
   });
-  copy.onclick = async () => {
-    const button = source;
-    if (!button) return;
-    close(true);
-    try { await copyText(button.textContent); }
-    catch { if (button.getClientRects().length) onError("Couldn’t copy the link."); }
-  };
-  menu.addEventListener("keydown", event => {
-    if (event.key === "Tab") close(true);
-    if (event.key !== "Escape") return;
-    event.preventDefault();
-    event.stopPropagation();
-    close(true);
-  });
-  document.addEventListener("pointerdown", event => {
-    if (!menu.contains(event.target)) close();
-  }, true);
-  document.addEventListener("focusin", event => {
-    if (!menu.contains(event.target)) close();
-  });
-  window.addEventListener("blur", () => close());
-  return close;
+  return () => { if (active) menu.close(); };
 }
 
 // `extras` carries app state the inspector cannot see: `plain(session)`,
@@ -165,7 +130,8 @@ export function installMacInspector($, call, openTag, openDiffTool, macDesktop, 
   prompt.hidden = true;
   prompt.append(promptTitle, promptText);
   fields.after(prompt);
-  const closeLinkMenu = installLinkCopyMenu(fields, message => { $("pane-error").textContent = message; });
+  const closeLinkMenu = extras.linkMenu && installLinkCopyMenu(fields, extras.linkMenu,
+    extras.onLinkMenuBounds, message => { $("pane-error").textContent = message; });
   const review = $("inspector-review");
   const toolButton = $("inspector-diff-tool");
   const attach = $("attach");
@@ -229,7 +195,7 @@ export function installMacInspector($, call, openTag, openDiffTool, macDesktop, 
     // Keep text selections intact across identical Watch updates.
     const signature = JSON.stringify(rows);
     if (signature === lastRows) return;
-    closeLinkMenu();
+    closeLinkMenu?.();
     lastRows = signature;
     fields.replaceChildren(...rows.flatMap(([label, value]) => {
       const term = document.createElement("dt");
@@ -253,6 +219,7 @@ export function installMacInspector($, call, openTag, openDiffTool, macDesktop, 
 
   async function run(action) {
     if (!available || !session || busy) return;
+    closeLinkMenu?.();
     const origin = selection;
     const current = () => selection === origin;
     busy = true;
@@ -275,7 +242,7 @@ export function installMacInspector($, call, openTag, openDiffTool, macDesktop, 
 
   return (next, nextView, connected, forceSummary = false) => {
     if (next?.id !== session?.id || connected !== available) {
-      closeLinkMenu();
+      closeLinkMenu?.();
       selection = Symbol();
       busy = false;
     }

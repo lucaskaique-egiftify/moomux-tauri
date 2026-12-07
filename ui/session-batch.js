@@ -1,4 +1,5 @@
 import "./mac-batch.css";
+import { confirmInDialog } from "./pilot-confirmation.js";
 
 const cleanWorktree = "No changed files or unpushed commits";
 const unchecked = "couldn't check";
@@ -39,23 +40,22 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
     count.className = "selection-count";
   }
   const dialog = document.createElement("dialog");
-  dialog.className = phone ? "mac-batch-confirm phone-batch-confirm" : "mac-batch-confirm mac-compact-dialog";
+  dialog.className = "mac-batch-confirm mac-compact-dialog";
+  dialog.dataset.action = "File";
   dialog.setAttribute("aria-labelledby", "mac-batch-title");
-  dialog.innerHTML = `<h2 id="mac-batch-title"></h2><p></p><ul></ul>
+  dialog.innerHTML = `<h2 id="mac-batch-title"></h2><p>Choose a destination.</p><ul></ul>
     <label>Folder <select></select></label><p role="alert"></p>
-    <div class="buttons"><button autofocus>Cancel</button><button>Confirm</button></div>`;
-  document.body.append(dialog);
-  const [title, description, risks, folderLabel, error] = dialog.children;
+    <div class="buttons"><button autofocus>Cancel</button><button>File</button></div>`;
+  const deleteShell = document.createElement("dialog");
+  deleteShell.className = "batch-delete-shell";
+  document.body.append(dialog, deleteShell);
+  const [title, , fileList, folderLabel, error] = dialog.children;
   const folder = folderLabel.firstElementChild;
   const [cancel, confirm] = dialog.querySelectorAll("button");
-  const riskSummary = phone ? document.createElement("p") : null;
-  if (riskSummary) {
-    riskSummary.className = "batch-risk-summary";
-    risks.after(riskSummary, description);
-  }
 
   const marked = new Map();
   let active = false, busy = false, review, anchor;
+  const reviewing = () => dialog.open || deleteShell.open;
   function available() {
     const { online, snapshot } = state();
     return new Map((online ? snapshot.sessions || [] : []).map(s => [s.id, s]));
@@ -119,10 +119,16 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
     }
     finished.disabled = busy || !finishedSessions(availableNow).length;
     finished.title = "Select unprotected sessions with merged or closed pull requests, including archived sessions.";
-    if (review && !busy && dialog.open) {
+    if (review && !busy && reviewing()) {
       try { review.sessions.forEach(s => check(review, s)); }
-      catch (e) { error.textContent = e.message; confirm.disabled = true; review.invalid = true; }
+      catch (e) { invalidate(review, e.message); }
     }
+  }
+
+  function invalidate(plan, message) {
+    plan.invalid = message;
+    if (plan.kind === "Delete") plan.update?.({error: message, disabled: true});
+    else { error.textContent = message; confirm.disabled = true; }
   }
   toggle.onclick = () => {
     if (busy) return;
@@ -207,7 +213,7 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
   async function execute(plan) {
     if (busy || plan.invalid) return;
     busy = true;
-    confirm.disabled = cancel.disabled = true;
+    if (dialog.open) confirm.disabled = cancel.disabled = true;
     refresh();
     let completed = 0;
     try {
@@ -215,7 +221,7 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
       // Recheck every worktree before the first write: a later target's new
       // changes must not leave half a selection parked or deleted unseen.
       if (plan.hazards) for (const s of plan.sessions) {
-        if (plan.hazards.get(s.id) !== unchecked && await inspect(s) !== plan.hazards.get(s.id))
+        if (await inspect(s) !== plan.hazards.get(s.id))
           throw Error(`${s.name}: worktree status changed. Review again.`);
       }
       for (const s of plan.sessions) check(plan, s);
@@ -248,86 +254,92 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
       if (dialog.open) dialog.close();
     } catch (e) {
       const message = `${plan.kind}: ${completed} of ${plan.sessions.length} processed. ${e.message || e}`;
-      if (dialog.open) { error.textContent = message; plan.invalid = true; }
+      if (plan.kind === "Delete" && deleteShell.open) {
+        plan.invalid = message;
+        throw Error(message);
+      }
+      if (dialog.open) invalidate(plan, message);
       else notice(message);
     } finally { busy = false; cancel.disabled = false; refresh(); }
   }
+  async function prepareDelete(plan, update) {
+    const items = plan.sessions.map(s => ({label: `${s.project} · ${s.name}`, detail: "Checking…"}));
+    const publish = changes => update({items: [...items], ...changes});
+    plan.update = update;
+    publish({status: "Checking for uncommitted or unpushed work…", error: plan.invalid || ""});
+    try {
+      for (const [index, session] of plan.sessions.entries()) {
+        check(plan, session);
+        const hazard = await inspect(session);
+        if (review !== plan || !deleteShell.open) return;
+        plan.hazards.set(session.id, hazard);
+        items[index] = {...items[index], detail: hazard === unchecked ? `⚠︎ ${hazard}` : hazard,
+          warning: hazard !== cleanWorktree};
+        publish();
+      }
+      plan.sessions.forEach(s => check(plan, s));
+      const risky = items.filter(item => item.warning).length;
+      publish({disabled: !!plan.invalid, status: risky
+        ? `${risky} ${risky === 1 ? "session has" : "sessions have"} changes or could not be checked.`
+        : "Nothing uncommitted or unpushed."});
+    } catch (e) {
+      invalidate(plan, e.message);
+      publish({items: items.map(item => item.detail === "Checking…"
+        ? {...item, detail: "Not checked", warning: true} : item), status: "Review the selection and try again."});
+    }
+  }
+
   async function begin(kind) {
-    if (busy || dialog.open) return;
+    if (busy || reviewing() || review) return;
     let sessions = targets();
     if (kind === "Delete") sessions = sessions.filter(s => !s.protected);
     if (kind === "Park") sessions = sessions.filter(s => live(state().snapshot.views?.[s.id]?.state));
     if (!sessions.length) return;
     const [, flag] = actions[kind];
     const plan = {kind, sessions, on: flag && !sessions.every(s => s[flag])};
-    const skipped = kind === "Delete" ? targets().filter(s => s.protected).map(s => s.name) : [];
     // Like Swift, Kill tmux asks nothing: the worktree stays and Attach brings it back.
     if (flag || kind === "Park") return execute(plan);
     review = plan;
-    dialog.dataset.action = kind;
-    title.textContent = `${kind} ${sessions.length} selected ${sessions.length === 1 ? "session" : "sessions"}?`;
-    description.textContent = {File: "Choose a destination.", Park: "Stops each live tmux session. Worktrees and branches stay.",
-      Delete: "Stops live tmux sessions and deletes their worktrees and branches."}[kind];
-    if (phone) {
-      title.textContent = `Delete ${sessions.length} sessions?`;
-      riskSummary.textContent = "Checking for uncommitted or unpushed work…";
-      description.textContent = "Kills their tmux, removes their worktrees, and deletes the branches moomux made.";
+    const countLabel = `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"}`;
+    if (kind === "Delete") {
+      const skipped = targets().filter(s => s.protected).map(s => s.name);
+      const prompt = `Delete ${countLabel}?`;
+      let description = "Stops live tmux sessions, removes their worktrees, and deletes branches created by Moomux.";
+      if (skipped.length) description += `\n\nProtected sessions will stay: ${skipped.join(", ")}.`;
+      const trigger = document.activeElement;
+      plan.hazards = new Map();
+      deleteShell.setAttribute("aria-label", prompt);
+      hidePane(true);
+      deleteShell.showModal();
+      try {
+        await confirmInDialog(deleteShell, {title: prompt, description, trigger,
+          confirmLabel: `Delete ${countLabel}`, destructive: true, presentation: phone ? "mobile" : "desktop",
+          androidBack: !!phone, review: update => prepareDelete(plan, update),
+          onConfirm: () => execute(plan)});
+      } catch (e) { notice(String(e.message || e)); }
+      finally {
+        if (deleteShell.open) deleteShell.close();
+        review = null;
+        if (!document.querySelector("dialog[open]")) hidePane(false);
+        refresh();
+        if (phone && !active) phone.menu.focus({preventScroll: true});
+      }
+      return;
     }
-    if (skipped.length) description.textContent += `\n\nProtected sessions will stay: ${skipped.join(", ")}.`;
+
+    title.textContent = `File ${sessions.length} selected ${sessions.length === 1 ? "session" : "sessions"}?`;
     error.textContent = "";
-    risks.replaceChildren();
-    folderLabel.hidden = kind !== "File";
-    if (kind === "File") {
-      const names = new Set([...Object.keys(state().folders || {}), ...[...available().values()].map(s => s.folder).filter(Boolean)]);
-      folder.replaceChildren(new Option("None (top level)", ""), ...[...names].sort().map(n => new Option(n, n)));
-    } else plan.hazards = new Map();
-    confirm.textContent = phone ? `Delete ${sessions.length} Sessions` : kind;
-    confirm.disabled = true;
+    fileList.replaceChildren(...sessions.map(s => {
+      const item = document.createElement("li");
+      item.textContent = `${s.project} · ${s.name}`;
+      return item;
+    }));
+    const names = new Set([...Object.keys(state().folders || {}), ...[...available().values()].map(s => s.folder).filter(Boolean)]);
+    folder.replaceChildren(new Option("None (top level)", ""), ...[...names].sort().map(n => new Option(n, n)));
+    confirm.disabled = false;
     hidePane(true);
     dialog.showModal();
-    try {
-      for (const s of sessions) {
-        check(plan, s);
-        const item = document.createElement("li");
-        const label = `${s.project} · ${s.name}`;
-        item.textContent = label;
-        if (phone) {
-          const name = document.createElement("span");
-          name.className = "batch-session-name";
-          name.textContent = s.name;
-          const project = document.createElement("small");
-          project.textContent = s.project;
-          item.replaceChildren(name, project);
-        }
-        risks.append(item);
-        if (plan.hazards) {
-          const risk = document.createElement("span");
-          risk.className = "batch-session-risk";
-          risk.textContent = " — checking…";
-          item.append(risk);
-          const hazard = await inspect(s);
-          if (review !== plan || !dialog.open) return;
-          plan.hazards.set(s.id, hazard);
-          if (phone) {
-            risk.hidden = hazard === cleanWorktree;
-            risk.textContent = risk.hidden ? "" : `⚠︎ ${hazard.replace(", ", "\n")}`;
-            risk.toggleAttribute("data-risk", !risk.hidden);
-          } else risk.textContent = ` — ${hazard === unchecked ? "⚠︎ " : ""}${hazard}`;
-        }
-      }
-      sessions.forEach(s => check(plan, s));
-      if (riskSummary) {
-        const risky = [...plan.hazards.values()].filter(hazard => hazard !== cleanWorktree).length;
-        riskSummary.textContent = risky === 0 ? "Nothing uncommitted or unpushed."
-          : `⚠︎ ${risky} of them ${risky === 1 ? "has" : "have"} work that goes with it.`;
-      }
-      confirm.disabled = !!plan.invalid;
-    } catch (e) {
-      if (review === plan && dialog.open) {
-        if (riskSummary) riskSummary.textContent = "Could not check the selected worktrees.";
-        error.textContent = String(e.message || e);
-      }
-    }
+    refresh();
   }
   for (const kind of phone ? ["Delete"] : Object.keys(actions)) {
     const button = document.createElement("button");
@@ -356,12 +368,12 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
       finished.onclick();
     },
     get hasFinished() { return !busy && finishedSessions(available()).length > 0; },
-    get canReorder() { return !busy && !dialog.open; },
+    get canReorder() { return !busy && !reviewing(); },
     shortcutActions: () => Object.fromEntries(Object.keys(shortcuts).filter(control).map(command => [command, true])),
     // Pin and Protect show their toggled title like Swift's menu: a mixed batch offers "on".
     toggleActions() {
       const sessions = targets();
-      if (!sessions.length || busy || dialog.open) return {};
+      if (!sessions.length || busy || reviewing()) return {};
       return Object.fromEntries(Object.entries(flags).map(([command, flag]) =>
         [command, sessions.every(s => s[flag]) ? "off" : "on"]));
     },

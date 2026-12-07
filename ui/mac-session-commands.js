@@ -1,11 +1,12 @@
 // AppKit owns the key equivalents. Never register a second DOM key handler.
-const menuBlocked = () => document.querySelector("dialog[open], .mac-row-menu:not([hidden])");
+export const workspaceMenuOpen = () =>
+  document.querySelector("dialog[open], .pilot-row-menu[data-state=open]");
 function workspaceHasFocus() {
   const focus = document.activeElement;
   return !focus?.closest("input, textarea, select, #terminal, iframe") && !focus?.isContentEditable;
 }
 export function sessionShortcutAllowed() {
-  return !menuBlocked() && workspaceHasFocus();
+  return !workspaceMenuOpen() && workspaceHasFocus();
 }
 
 export function installMacSessionCommands(getState, getPane, run, notice, workspaceActions) {
@@ -21,7 +22,7 @@ export function installMacSessionCommands(getState, getPane, run, notice, worksp
   const page = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
   const token = () => `${page}:${revision}`;
   function state() {
-    if (busy || menuBlocked()) return { actions: {} };
+    if (busy || workspaceMenuOpen()) return { actions: {} };
     const current = getState();
     const pane = getPane();
     const workspace = workspaceActions();

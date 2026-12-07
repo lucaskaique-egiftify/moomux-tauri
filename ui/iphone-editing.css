@@ -17,7 +17,7 @@
 .ios :is(#edit-session-sheet, #organize-sheet, #folder-controls)::backdrop {
   background: rgb(0 0 0 / 32%);
 }
-.ios :is(#edit-session-sheet, #organize-sheet, #folder-controls) h2 {
+.ios :is(#edit-session-sheet, #organize-sheet, #folder-controls:where(:not(.pilot-confirming))) h2 {
   margin: 0 0 12px;
   font: inherit;
   font-weight: 650;
@@ -54,7 +54,7 @@
   font-size: max(16px, 1em);
 }
 .ios #organize-folder { text-align: end }
-.ios :is(#edit-session-sheet, #folder-controls, #organize-sheet) button {
+.ios :is(#edit-session-sheet, #folder-controls:where(:not(.pilot-confirming)), #organize-sheet) button {
   min-height: 44px;
   width: 100%;
   padding: 6px 12px;
@@ -69,7 +69,7 @@
   color: light-dark(white, #0a1931);
   font-weight: 600;
 }
-.ios :is(#edit-session-sheet, #folder-controls, #organize-sheet) button:disabled {
+.ios :is(#edit-session-sheet, #folder-controls:where(:not(.pilot-confirming)), #organize-sheet) button:disabled {
   color: var(--muted);
   opacity: .65;
 }

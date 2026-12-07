@@ -64,9 +64,10 @@ html.mac-settings { overscroll-behavior: none }
 }
 .mac-settings #usage-detail:popover-open {
   box-sizing: border-box; width: max-content;
-  padding: 8px 12px; border: 1px solid var(--mac-hairline); border-radius: 14px;
-  background: color-mix(in srgb, var(--mac-sheet) 93%, transparent);
-  color: CanvasText; box-shadow: 0 6px 20px #0003; backdrop-filter: blur(15px);
+  padding: 8px 12px; border: 1px solid var(--chrome-edge, var(--mac-hairline)); border-radius: 14px;
+  background: color-mix(in srgb, var(--mac-sheet) var(--chrome-mix, 93%), transparent);
+  color: CanvasText; box-shadow: 0 6px 20px #0003;
+  backdrop-filter: var(--chrome-nofilter, blur(15px)); -webkit-backdrop-filter: var(--chrome-nofilter, blur(15px));
 }
 .mac-settings #detail > header:has(> #agent-usage:not([hidden])) > :is(#title, #selected-quip) { flex: 0 1 auto }
 .mac-settings #detail > header #selected-quip {
@@ -149,6 +150,7 @@ html.mac-settings { overscroll-behavior: none }
   background-color: transparent; color: light-dark(#535456, #c0c3c4);
 }
 .mac-settings .mac-toolbar-actions > button,
+.mac-settings .mac-toolbar-actions #mac-refresh,
 .mac-settings .mac-toolbar-actions > label > #archived { width: 36px }
 .mac-settings .mac-toolbar-actions > label > #folder-first { width: 38px }
 .mac-settings .mac-toolbar-actions > label > :is(#folder-first, #archived)::before { width: 20px; height: 20px }

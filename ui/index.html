@@ -113,28 +113,9 @@
         <button data-key="Backspace" aria-label="Send Backspace">⌫</button>
       </div>
     </template>
-    <template id="snippet-editor">
-      <dialog class="snippet-editor mac-compact-dialog" aria-label="Snippets">
-        <header><strong>Snippets</strong><button class="done">Done</button></header>
-        <div class="snippet-rows"></div>
-        <button class="add">Add Snippet</button>
-        <p>↵ sends Return after pasting. Turn it off for a command you want to finish yourself; a trailing space is kept.</p>
-        <button class="restore">Restore Defaults</button>
-        <div class="confirm" hidden>
-          <p>Replace your snippets with the defaults?</p>
-          <button class="replace">Restore Defaults</button> <button class="cancel">Cancel</button>
-        </div>
-      </dialog>
-    </template>
   </section>
 </main>
-<output id="notice" hidden role="status"></output>
-<dialog id="notice-history" class="mac-compact-dialog" aria-labelledby="notice-history-title">
-  <h2 id="notice-history-title">Recent Messages</h2>
-  <p class="notice-history-empty">No messages yet.</p>
-  <ol aria-label="Messages"></ol>
-  <form method="dialog" class="buttons"><button autofocus data-close>Done</button></form>
-</dialog>
+<div id="recent-messages-root"></div>
 <dialog id="phone-settings" aria-labelledby="phone-settings-title">
   <header>
     <button id="phone-settings-back" hidden>Back</button>
@@ -342,50 +323,8 @@
     </div>
   </form>
 </dialog>
-<div id="phone-computer-menu" popover="auto" role="group" aria-label="Choose computer">
-  <div id="phone-computer-choices"></div>
-  <button type="button" id="manage-computers">
-    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6v2h2v1H8v-1h2v-2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v9h16V7Z"/></svg>
-    <span>Manage Computers…</span>
-  </button>
-</div>
-<dialog id="chooser" class="mac-compact-dialog" aria-labelledby="computers-title">
-  <h2 id="computers-title">Computers</h2>
-  <h3 class="phone-section-title saved-heading">Saved computers</h3>
-  <div id="computers" role="group" aria-label="Saved computers"></div>
-  <div id="phone-computer-manage" hidden>
-    <button type="button" id="add-computer">Add computer</button>
-    <button type="button" id="close-computers" data-close>Close</button>
-  </div>
-  <h3 id="add-computer-heading" class="phone-section-title">Add a computer</h3>
-  <div id="qr-scan" hidden>
-    <button type="button" id="scan-qr">Scan QR code</button>
-    <p class="error" id="scan-error" role="alert"></p>
-  </div>
-  <form id="connection">
-    <label>Tailnet hostname<input id="host" placeholder="e.g. studio.tailnet.ts.net" aria-describedby="host-help" required autocapitalize="none" autocomplete="off" spellcheck="false"></label>
-    <small id="host-help">Optionally include a port, e.g. studio:45877 or [::1]:45877.</small>
-    <div class="buttons"><button type="button" id="cancel" data-close>Close</button><button id="save-computer">Save computer</button></div>
-  </form>
-  <a id="tailscale-link" href="https://tailscale.com/download" target="_blank" rel="noopener noreferrer" hidden>New to Tailscale?</a>
-</dialog>
-<dialog id="computer-action" class="mac-compact-dialog" aria-labelledby="computer-action-title">
-  <form method="dialog">
-    <h2 id="computer-action-title"></h2>
-    <label id="nickname-label">Nickname<input id="computer-nickname" autocomplete="off"></label>
-    <p id="forget-help">Scan its code again to add it back.</p>
-    <div class="buttons"><button type="button" id="computer-action-cancel">Cancel</button><button id="computer-action-save"></button></div>
-  </form>
-</dialog>
-<dialog id="pairing" class="mac-compact-dialog" aria-labelledby="pairing-title" aria-describedby="pairing-address">
-  <h2 id="pairing-title"></h2>
-  <p id="pairing-address"></p>
-  <label id="pairing-name-label" hidden>Name<input id="pairing-name" autocomplete="off" maxlength="64"></label>
-  <div class="buttons">
-    <button id="pairing-dismiss" autofocus>Cancel</button>
-    <button id="pairing-connect">Connect</button>
-  </div>
-</dialog>
+<div id="phone-computer-menu" popover></div>
+<div id="computers-root"></div>
 <dialog id="create-sheet" class="mac-compact-dialog" aria-labelledby="create-title">
   <form id="create-form">
     <h2 id="create-title">New session</h2>
@@ -402,16 +341,16 @@
             <button type="button" id="prompt-attach" aria-label="Attach" title="Attach" hidden>
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m8 15 8-8a2 2 0 1 0-3-3l-7 7a4 4 0 0 0 6 6L21 8"/></svg>
             </button>
-            <button type="button" id="prompt-snippets" popovertarget="prompt-snippet-menu" aria-label="Snippets" title="Snippets" hidden>
+            <button type="button" id="prompt-snippets" popovertarget="prompt-snippet-menu" aria-label="Snippets" aria-haspopup="menu" title="Snippets" hidden>
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 2-10 12h7l-1 8 10-13h-7z"/></svg>
             </button>
-            <div id="prompt-snippet-menu" popover role="group" aria-label="Prompt snippets"></div>
             <label>
               <span>Attach files</span>
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m8 15 8-8a2 2 0 1 0-3-3l-7 7a4 4 0 0 0 6 6L21 8"/></svg>
               <input type="file" id="files" multiple>
             </label>
           </div>
+          <div id="prompt-snippet-menu" popover></div>
           <label class="agent-model-picker">
             <span id="agent-choice-face" aria-hidden="true"></span>
             <select name="Agent" aria-label="Agent and model"></select>
@@ -529,12 +468,11 @@
     <label><span>Name</span><input id="folder-name" required></label><button id="folder-save"></button>
   </form>
   <p id="folder-error" class="error" role="alert"></p><button id="folder-close">Close</button>
-  <button id="folder-confirm-delete" hidden>Delete</button>
 </dialog>
-<dialog id="action-confirmation" class="mac-compact-dialog" aria-labelledby="action-title" aria-describedby="hazards">
-  <h2 id="action-title"></h2><p id="hazards"></p>
+<dialog id="action-confirmation" class="mac-compact-dialog" aria-labelledby="action-title" aria-describedby="action-status">
+  <h2 id="action-title"></h2><p id="action-status" role="status"></p>
   <p class="error" role="alert"></p>
-  <div class="buttons"><button id="cancel-action" autofocus>Cancel</button><button id="confirm-action"></button></div>
+  <div class="buttons"><button id="cancel-action" autofocus>Cancel</button></div>
 </dialog>
 <dialog id="diff-sheet" class="mac-compact-dialog" aria-label="Changes">
   <header id="diff-heading">

@@ -1,4 +1,5 @@
 import "./mac-toolbar.css";
+import { mountToolbarRefresh } from "./vendor/row-menu/menu.js";
 
 export function installDesktopToolbar($, refreshWorkspace, macDesktop) {
   const sidebar = $("sessions").closest("aside");
@@ -42,16 +43,7 @@ export function installDesktopToolbar($, refreshWorkspace, macDesktop) {
   more.id = "mac-workspace-options";
   more.title = "Workspace options";
   more.setAttribute("aria-label", more.title);
-  const refresh = document.createElement("button");
-  refresh.id = "mac-refresh";
-  refresh.title = "Refresh";
-  refresh.setAttribute("aria-label", refresh.title);
-  refresh.onclick = async () => {
-    if (refresh.hasAttribute("aria-busy")) return;
-    refresh.setAttribute("aria-busy", "true");
-    try { await refreshWorkspace(refresh); }
-    finally { refresh.removeAttribute("aria-busy"); }
-  };
+  const refreshSlot = document.createElement("span");
   const menu = document.createElement("div");
   menu.id = "mac-workspace-menu";
   menu.popover = "auto";
@@ -88,7 +80,7 @@ export function installDesktopToolbar($, refreshWorkspace, macDesktop) {
       if (running.length) busyBadge.lastChild.textContent = running.at(-1).label;
     };
   };
-  group.append(busyBadge, $("new"), $("lens-control"), $("archived").closest("label"), refresh);
+  group.append(busyBadge, $("new"), $("lens-control"), $("archived").closest("label"), refreshSlot);
 
   function positionPopovers() {
     positionPopover(usageDetail, usageSummary, 6);
@@ -140,6 +132,9 @@ export function installDesktopToolbar($, refreshWorkspace, macDesktop) {
     attributes: true, attributeFilter: ["class"],
   });
   arrange();
+  mountToolbarRefresh(refreshSlot, {
+    id: "mac-refresh", title: "Refresh", "aria-label": "Refresh", onClick: refreshWorkspace,
+  });
   return { toggleSidebar, busy,
     showSidebar() { if (collapsed) { collapsed = false; arrange(); } } };
 }
