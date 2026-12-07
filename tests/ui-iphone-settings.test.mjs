@@ -148,13 +148,33 @@ test("iPhone Reduce Transparency sets data-chrome=solid, persists, and applies b
   const chrome = () => page.evaluate(() => document.documentElement.dataset.chrome ?? null);
   assert.equal(await chrome(), null);
   await page.locator("#phone-settings").evaluate(d => d.showModal());
-  await page.getByLabel("Reduce Transparency").check();
+  await page.locator("#phone-solid-chrome").check();
   assert.equal(await chrome(), "solid");
-  assert.equal(await page.evaluate(() => localStorage.getItem("moomux.solidChrome")), "true");
+  assert.equal(await page.evaluate(() => localStorage.getItem("moomux.solidChrome")), "1");
   await page.reload();
   assert.equal(await chrome(), "solid");
   await page.locator("#phone-settings").evaluate(d => d.showModal());
-  assert.ok(await page.getByLabel("Reduce Transparency").isChecked());
-  await page.getByLabel("Reduce Transparency").uncheck();
+  assert.ok(await page.locator("#phone-solid-chrome").isChecked());
+  await page.locator("#phone-solid-chrome").uncheck();
   assert.equal(await chrome(), null);
+});
+
+test("Mac Reduce transparency switch sets data-chrome=solid and keeps the shared storage value", async t => {
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ userAgent: "Macintosh", viewport: { width: 1000, height: 700 } });
+  await installDemoBrowser(page, { desktop: true });
+  await page.addInitScript(() => { if (!sessionStorage.seeded) { sessionStorage.seeded = 1; localStorage.setItem("moomux.solidChrome", "true"); } });
+  await gotoStoredApp(page);
+  const chrome = () => page.evaluate(() => document.documentElement.dataset.chrome ?? null);
+  assert.equal(await page.evaluate(() => localStorage.getItem("moomux.solidChrome")), "1", "legacy value migrates");
+  await page.locator("#settings-sheet").evaluate(d => d.showModal());
+  await page.getByRole("button", { name: "Appearance" }).click();
+  const box = page.locator("#mac-solid-chrome");
+  assert.ok(await box.isChecked());
+  await box.uncheck();
+  assert.equal(await chrome(), null);
+  assert.equal(await page.evaluate(() => localStorage.getItem("moomux.solidChrome")), null);
+  await box.check();
+  assert.equal(await chrome(), "solid");
 });

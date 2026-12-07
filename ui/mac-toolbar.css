@@ -64,10 +64,9 @@ html.mac-settings { overscroll-behavior: none }
 }
 .mac-settings #usage-detail:popover-open {
   box-sizing: border-box; width: max-content;
-  padding: 8px 12px; border: 1px solid var(--chrome-edge, var(--mac-hairline)); border-radius: 14px;
-  background: color-mix(in srgb, var(--mac-sheet) var(--chrome-mix, 93%), transparent);
-  color: CanvasText; box-shadow: 0 6px 20px #0003;
-  backdrop-filter: var(--chrome-nofilter, blur(15px)); -webkit-backdrop-filter: var(--chrome-nofilter, blur(15px));
+  padding: 8px 12px; border: 1px solid var(--popover-border); border-radius: var(--popover-radius);
+  background: var(--popover-fill); color: var(--popover-fg); box-shadow: var(--popover-shadow);
+  backdrop-filter: var(--popover-blur); -webkit-backdrop-filter: var(--popover-blur);
 }
 .mac-settings #detail > header:has(> #agent-usage:not([hidden])) > :is(#title, #selected-quip) { flex: 0 1 auto }
 .mac-settings #detail > header #selected-quip {

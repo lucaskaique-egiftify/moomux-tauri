@@ -5,13 +5,13 @@
   --mac-compact-field: light-dark(#fff, #191a1b);
   --mac-dialog-inset: 16px;
   --mac-dialog-gap: 10px;
-  --mac-dialog-radius: 14px;
-  --mac-dialog-backdrop: light-dark(#0003, #0005);
+  --mac-dialog-radius: var(--sheet-radius);
+  --mac-dialog-backdrop: var(--sheet-scrim);
 }
 .mac-settings .mac-compact-dialog {
   width: 400px; max-width: calc(100vw - 2 * var(--mac-dialog-inset)); padding: var(--mac-dialog-inset);
-  border: 1px solid var(--mac-hairline); border-radius: var(--mac-dialog-radius);
-  background: var(--mac-compact-surface); color: CanvasText; box-shadow: 0 12px 40px #0004;
+  border: 1px solid var(--sheet-border); border-radius: var(--mac-dialog-radius);
+  background: var(--mac-compact-surface); color: CanvasText; box-shadow: var(--sheet-shadow);
   font: inherit;
 }
 .mac-settings .mac-compact-dialog::backdrop { background: var(--mac-dialog-backdrop) }
@@ -32,7 +32,7 @@
 }
 .mac-settings .mac-compact-dialog button:disabled { color: GrayText }
 .mac-settings .mac-compact-dialog :is(button, input, select):focus-visible {
-  outline: 2px solid var(--mac-accent); outline-offset: 1px;
+  outline: var(--chrome-focus-width) solid var(--mac-accent); outline-offset: 1px;
 }
 .mac-settings .mac-compact-dialog :is(p, [role=alert]) { overflow-wrap: anywhere }
 .mac-settings .mac-compact-dialog :is(.error, [role=alert]):empty { display: none }

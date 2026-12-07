@@ -1,20 +1,8 @@
-// Reduce transparency: swaps the glass chrome for solid surfaces (data-chrome="solid", see
-// glass-controls/tokens.css). A per-device preference; the phone and Mac settings both call it.
-const key = "moomux.solidChrome";
+// Reduce transparency: the shared glass-controls preference. chrome-boot.js (index.html head) applies it before first paint.
+import { chromePreference } from "glass-controls";
 
-export function getSolidChrome() {
-  try { return localStorage.getItem(key) === "true"; } catch { return false; }
-}
+// Earlier builds saved "true"; the shared preference saves "1".
+try { if (localStorage.getItem("moomux.solidChrome") === "true") localStorage.setItem("moomux.solidChrome", "1"); } catch { /* Storage can be unavailable. */ }
 
-export function applySolidChrome(on = getSolidChrome()) {
-  if (on) document.documentElement.dataset.chrome = "solid";
-  else delete document.documentElement.dataset.chrome;
-}
-
-export function setSolidChrome(on) {
-  try { localStorage.setItem(key, String(on)); } catch { /* Private mode: applies for this run only. */ }
-  applySolidChrome(on);
-}
-
-// Imported first by main.js, so the first render already has the chosen look.
-applySolidChrome();
+export const solidChrome = chromePreference("moomux.solidChrome");
+solidChrome.apply();

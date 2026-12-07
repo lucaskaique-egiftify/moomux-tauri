@@ -26,7 +26,7 @@ html.ios :is(button, summary, label, .row, .list-disclosure, h2, h3, header) {
   font: 1rem -apple-system, system-ui, sans-serif;
   font: -apple-system-body;
 }
-.ios :is(#chooser, #manage-sheet)::backdrop { background: rgb(0 0 0 / 32%) }
+.ios :is(#chooser, #manage-sheet)::backdrop { background: var(--sheet-scrim-phone) }
 .ios :is(#chooser #computers-title, #manage-sheet h2) {
   margin: 4px 0 18px; text-align: center; font: inherit; font-weight: 650;
   overflow-wrap: anywhere;
@@ -67,7 +67,7 @@ html.ios :is(button, summary, label, .row, .list-disclosure, h2, h3, header) {
 .ios :is(#chooser, #pairing, #computer-action) .buttons button:last-child:not(:disabled) {
   background: var(--phone-tint); color: light-dark(white, #0a1931);
 }
-.ios #chooser button:disabled { color: var(--muted); opacity: .65 }
+.ios #chooser button:disabled { color: var(--muted); opacity: var(--chrome-disabled-opacity) }
 .ios #manage-sheet .buttons, .ios #manage-sheet .pane-actions {
   display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch;
   gap: 0; margin: 10px 0;
@@ -98,7 +98,7 @@ html.ios :is(button, summary, label, .row, .list-disclosure, h2, h3, header) {
   box-shadow: 0 12px 50px #0003; font: 1.15rem -apple-system, system-ui, sans-serif;
   font: -apple-system-body; text-align: center; overflow-wrap: anywhere;
 }
-.ios #action-confirmation::backdrop { background: #0005 }
+.ios #action-confirmation::backdrop { background: var(--sheet-scrim-phone) }
 .ios #action-title { margin: 0 0 .5em; font: inherit; font-weight: 650 }
 .ios #action-status { color: inherit; font-size: .88em; line-height: 1.4; margin: 0 }
 .ios #action-status:empty { display: none }
@@ -303,8 +303,8 @@ html.ios body:not(.selected):has(.phone-list) { background: light-dark(#f2f2f7, 
   max-height: calc(100dvh - var(--phone-list-menu-top, env(safe-area-inset-top)) - env(safe-area-inset-bottom) - 8px);
   overflow: auto; padding: 5px;
   border-radius: 24px; box-shadow: 0 6px 26px #0002;
-  background: color-mix(in srgb, var(--phone-cell) 88%, transparent);
-  backdrop-filter: blur(12px) saturate(1.2);
+  background: color-mix(in srgb, var(--phone-cell) var(--chrome-mix, 88%), transparent);
+  backdrop-filter: var(--popover-blur); -webkit-backdrop-filter: var(--popover-blur);
 }
 .ios #phone-list-options :is(label,button) {
   width: 100%; padding: 7px 12px; text-align: start; font: inherit;
@@ -344,7 +344,7 @@ html.ios body:not(.selected):has(.phone-list) { background: light-dark(#f2f2f7, 
   max-height: calc(100dvh - env(safe-area-inset-top) - 12px); padding: 0 0 env(safe-area-inset-bottom); border: 0;
   border-radius: 20px 20px 0 0; background: var(--phone-grouped); color: CanvasText;
 }
-.ios #phone-notes::backdrop { background: #0005 }
+.ios #phone-notes::backdrop { background: var(--sheet-scrim-phone) }
 .ios #phone-notes header {
   position: sticky; top: 0; justify-content: space-between; background: var(--phone-grouped);
 }

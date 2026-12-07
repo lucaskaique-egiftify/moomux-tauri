@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch, watchEffect } from "vue";
 import { store } from "../store.js";
 import { appearanceSetting, setAppearance } from "../appearance.js";
+import { solidChrome } from "../chrome-pref.js";
 import { installSidebarResize } from "../mac-sidebar-resize.js";
 import { autofocusNewSession, mergeRightLinks, settingsHooks as hooks } from "../mac-settings.js";
 import { core, load, moveProject, projectNames, hiddenModelCount, saveTheme, saveVisibility, savePreference, syncCore } from "../mac-core-settings.js";
@@ -34,6 +35,7 @@ const autofocus = ref(autofocusNewSession());
 const mergeRight = ref(mergeRightLinks());
 const menuEmoji = ref(localStorage.getItem("showMenuBarEmoji") !== "false");
 const colorMode = ref(appearanceSetting());
+const solid = ref(solidChrome.get());
 const savedFont = localStorage.getItem("listFontFamily") || "";
 const font = ref(savedFont);
 const families = ref(savedFont ? [savedFont] : []);
@@ -221,6 +223,7 @@ onMounted(() => {
         <label v-if="!phoneClient" class="settings-row">Appearance<select id="app-appearance" v-model="colorMode" aria-label="Appearance" @change="desktop && setAppearance($event.target.value)">
           <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
         </select></label>
+        <label class="settings-row" title="Swaps the glass panels for solid ones">Reduce Transparency<input id="mac-solid-chrome" type="checkbox" v-model="solid" aria-label="Reduce Transparency" @change="solidChrome.set(solid)"></label>
       </fieldset>
       <p class="settings-caption">System follows this computer’s light or dark setting. This setting applies to this app, and to terminal themes that have a light and a dark variant.</p>
     </div>

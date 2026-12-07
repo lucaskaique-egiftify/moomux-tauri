@@ -58,7 +58,7 @@
   color: GrayText; box-shadow: none; background: color-mix(in srgb, CanvasText 4%, var(--mac-window));
 }
 .mac-settings :is(header, footer, .mac-inspector, #settings-sheet, #project-sheet) :is(button, select, input, textarea, summary):focus-visible {
-  outline: 2px solid var(--mac-accent); outline-offset: 1px;
+  outline: var(--chrome-focus-width) solid var(--mac-accent); outline-offset: 1px;
 }
 .mac-settings #sessions, .mac-settings #list-state, .mac-settings .session-folder h3 {
   font-size: var(--list-font-size);
@@ -154,7 +154,7 @@
 #settings-sheet select + label { margin-top: 8px }
 .mac-settings #settings-sheet {
   border-radius: var(--mac-dialog-radius); color: CanvasText;
-  font: 13px/1.4 -apple-system, system-ui, sans-serif; box-shadow: 0 16px 55px #0004;
+  font: 13px/1.4 -apple-system, system-ui, sans-serif; box-shadow: var(--sheet-shadow);
 }
 .mac-settings #settings-sheet::backdrop { background: var(--mac-dialog-backdrop) }
 .mac-settings #settings-sheet:focus { outline: none }

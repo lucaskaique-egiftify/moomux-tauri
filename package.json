@@ -20,7 +20,7 @@
   "devDependencies": {
     "@mermaid-js/tiny": "12.4.0",
     "@vitejs/plugin-vue": "6.1.1",
-    "glass-controls": "file:../glass-controls",
+    "glass-controls": "github:afitzgerald/glass-controls#v0.2.0",
     "playwright-core": "1.65.1",
     "reka-ui": "2.11.0",
     "vite": "7.3.8",

@@ -3,7 +3,7 @@ import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { store } from "../store.js";
 import { agentLabel } from "../labels.js";
 import { appearanceSetting, setAppearance } from "../appearance.js";
-import { getSolidChrome, setSolidChrome } from "../chrome-pref.js";
+import { solidChrome } from "../chrome-pref.js";
 import { phoneUsesGhostty, ghosttyPreference } from "../phone-settings.js";
 
 const sheet = ref(null);
@@ -25,7 +25,7 @@ const autofocusNew = ref(true);
 const emoji = ref(localStorage.getItem("showProjectEmoji") === "true");
 const mergeRight = ref(false);
 const appearance = ref(appearanceSetting());
-const solid = ref(getSolidChrome());
+const solid = ref(solidChrome.get());
 const ghostty = ref(phoneUsesGhostty());
 
 const computer = computed(() => store.computerName?.(store.activeComputer) || "the connected computer");
@@ -205,7 +205,7 @@ watch(connected, () => {
         <label><select id="phone-app-appearance" aria-label="Appearance" v-model="appearance" @change="setAppearance(appearance)">
           <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
         </select>Appearance</label>
-        <label><input id="phone-solid-chrome" type="checkbox" v-model="solid" @change="setSolidChrome(solid)">Reduce Transparency</label>
+        <label><input id="phone-solid-chrome" type="checkbox" v-model="solid" @change="solidChrome.set(solid)">Reduce Transparency</label>
       </fieldset>
       <fieldset id="phone-renderer-prefs" :hidden="!store.phoneGhostty">
         <legend>Terminal Renderer</legend>

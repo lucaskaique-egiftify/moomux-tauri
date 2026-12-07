@@ -19,8 +19,8 @@
   width: var(--menu-width);
   padding: 4px 0;
   border-radius: 18px;
-  background: light-dark(#f6f6f8f5, #333336f5);
-  backdrop-filter: blur(18px);
+  background: light-dark(color-mix(in srgb, #f6f6f8 var(--chrome-mix, 96%), transparent), color-mix(in srgb, #333336 var(--chrome-mix, 96%), transparent));
+  backdrop-filter: var(--popover-blur); -webkit-backdrop-filter: var(--popover-blur);
   font-size: 17px;
 }
 .snippet-menu button { padding-inline: 18px; border-bottom-color: var(--edge) }
@@ -54,7 +54,7 @@
   background: var(--sheet);
   font-size: 17px;
 }
-.snippet-editor::backdrop { background: #0005 }
+.snippet-editor::backdrop { background: var(--sheet-scrim) }
 .snippet-editor header {
   position: sticky;
   z-index: 1;
