@@ -54,7 +54,7 @@ html.mac-settings { overscroll-behavior: none }
   content: ""; position: absolute; inset: auto auto 0 0; width: var(--quota); height: 3px;
   border-radius: 999px; background: var(--meter-fill);
 }
-.mac-settings #usage-line .quota-label { font-size: 11px; color: var(--muted) }
+.mac-settings #usage-line .quota-label { font-size: var(--chrome-font-caption); color: var(--muted) }
 .mac-settings #usage-line .quota-value { font-weight: 500 }
 .mac-settings #usage-line :is(.quota-warn, .quota-critical) .quota-value { font-weight: 600 }
 .mac-settings :is(#usage-detail, #mac-workspace-menu):popover-open {
@@ -82,7 +82,7 @@ html.mac-settings { overscroll-behavior: none }
 }
 .mac-settings #selected-quip span {
   padding: 4px 10px 4px 8px; border-radius: 999px; clip-path: none;
-  background: var(--quip-fill); font-size: 13px; line-height: 15px;
+  background: var(--quip-fill); font-size: var(--chrome-font-label); line-height: 15px;
 }
 .mac-settings #detail > header:has(> #agent-usage:not([hidden])) > :is(.mac-toolbar-actions, .mac-toolbar-terminal-actions) { margin-inline-start: 0 }
 /* Each action group (and the sidebar toggle) is one control group from glass-controls/tokens.css, backed once.
@@ -90,7 +90,7 @@ html.mac-settings { overscroll-behavior: none }
 .mac-settings header > :is(.mac-toolbar-actions, .mac-toolbar-terminal-actions),
 .mac-settings :is(main > aside, #detail) > header #mac-toggle-sidebar {
   display: inline-flex; align-items: center; justify-content: center;
-  flex: none; height: 36px;
+  flex: none; height: var(--chrome-toolbar-height);
   border: .5px solid var(--control-group-border); border-radius: var(--control-group-radius);
   background: var(--control-group-fill); color: var(--control-group-fg);
   box-shadow: var(--control-group-shadow);
@@ -135,7 +135,7 @@ html.mac-settings { overscroll-behavior: none }
 .mac-settings .mac-toolbar-terminal-actions :is(.header-label, .phone-glyph) { display: none }
 .mac-settings #mac-workspace-menu {
   min-width: min(190px, calc(100vw - 16px));
-  padding: 5px; border-radius: 10px; border: 1px solid var(--mac-hairline);
+  padding: 5px; border-radius: var(--popover-radius); border: 1px solid var(--mac-hairline);
   background: var(--mac-sheet); color: CanvasText; box-shadow: 0 6px 20px #0003;
 }
 .mac-settings #mac-workspace-menu:popover-open { display: grid }
@@ -180,7 +180,7 @@ html.mac-settings { overscroll-behavior: none }
 
 .mac-settings #mac-busy {
   display: inline-flex; align-items: center; gap: 5px; min-width: 0; margin-inline-end: 6px;
-  color: var(--muted); font-size: 11px; white-space: nowrap;
+  color: var(--muted); font-size: var(--chrome-font-caption); white-space: nowrap;
 }
 .mac-settings #mac-busy[hidden] { display: none }
 .mac-settings #mac-busy span:last-child { overflow: hidden; text-overflow: ellipsis; max-width: 160px }

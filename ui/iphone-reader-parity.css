@@ -55,7 +55,7 @@
     mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='black'%3E%3Ccircle cx='12' cy='12' r='10.25' fill='none' stroke='black' stroke-width='2'/%3E%3Ccircle cx='7' cy='12' r='1.45'/%3E%3Ccircle cx='12' cy='12' r='1.45'/%3E%3Ccircle cx='17' cy='12' r='1.45'/%3E%3C/svg%3E") center / contain no-repeat;
   }
   & #diff-reader-more:active, &:has(#diff-reader-menu:popover-open) #diff-reader-more {
-    background: color-mix(in srgb, CanvasText 10%, Canvas);
+    background: linear-gradient(var(--chrome-pressed), var(--chrome-pressed)), Canvas;
   }
   & #diff-reader-menu {
     position: fixed;

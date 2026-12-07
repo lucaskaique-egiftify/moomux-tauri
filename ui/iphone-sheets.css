@@ -346,7 +346,7 @@ html.ios body:not(.selected):has(.phone-list) { background: light-dark(#f2f2f7, 
 }
 .ios #phone-notes::backdrop { background: var(--sheet-scrim-phone) }
 .ios #phone-notes header {
-  position: sticky; top: 0; justify-content: space-between; background: var(--phone-grouped);
+  position: sticky; top: 0; justify-content: space-between; background: var(--phone-grouped); --scroll-edge-base: var(--phone-grouped);
 }
 .ios #phone-notes h2 { margin: 0; font-size: 1.2em }
 .ios #phone-notes button {

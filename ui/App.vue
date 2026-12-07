@@ -13,7 +13,7 @@
   <SelectSheet />
   <dialog id="phone-notes" aria-labelledby="phone-notes-title">
     <DrawerGrabber />
-    <header><h2 id="phone-notes-title">What’s New</h2><form method="dialog"><button data-close>Done</button></form></header>
+    <header class="chrome-scroll-edge"><h2 id="phone-notes-title">What’s New</h2><form method="dialog"><button data-close>Done</button></form></header>
     <ReleaseNotes v-if="phoneListToolbar" />
   </dialog>
   <MacNotesSheet v-if="desktop" />
