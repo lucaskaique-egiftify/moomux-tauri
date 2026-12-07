@@ -1,4 +1,4 @@
-import { openPhoneRowDetails } from "./ui-phone-row-details.mjs";
+import { openPhoneRowDetails, sendTouches, swipePhoneRow } from "./ui-phone-row-details.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { appUrl, launchBrowser } from "./ui-browser.mjs";
@@ -33,6 +33,7 @@ test("iPhone Git actions: inspect without attaching; review opens only the inten
       if (method !== "session_action") return;
       const action = args.action;
       if (action.method === "Config") return { cfg: { projects: { Moomux: {}, MergeRight: { kind: "plain" } } } };
+      if (action.method === "Changes") throw 'unknown method "Changes"';
       if (action.method === "Diff") {
         if (window.delayDiff) await new Promise(resolve => { window.finishDiff = resolve; });
         return git[action.args.id].Diff;
@@ -53,14 +54,11 @@ test("iPhone Git actions: inspect without attaching; review opens only the inten
   const parked = button(`${sessions[2].name}: parked`);
   const logs = () => page.evaluate(() => calls.filter(c =>
     ["Review", "Diff", "attach"].includes(c.method)).map(c => [c.method, (c.args || c.request).id]));
-  async function swipe(row, distance, cancel = false) {
+  async function cancelSwipe(row, distance) {
     const box = await row.boundingBox();
     const point = d => [{ x: box.x + 12 + d, y: box.y + box.height / 2 }];
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(0) });
-    for (const f of [.25, .5, .75, 1]) {
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: point(distance * f) });
-    }
-    await cdp.send("Input.dispatchTouchEvent", { type: cancel ? "touchCancel" : "touchEnd", touchPoints: [] });
+    await sendTouches(cdp, [["touchStart", point(0)],
+      ...[.25, .5, .75, 1].map(f => ["touchMove", point(distance * f)]), ["touchCancel"]]);
   }
   const shot = async name => {
     if (process.env.PHONE_REVIEW_EVIDENCE) {
@@ -72,10 +70,10 @@ test("iPhone Git actions: inspect without attaching; review opens only the inten
   assert.ok(await button("View Changes").isDisabled());
   assert.ok(await button("Review in tmux").isDisabled());
   await button("‹ Sessions").tap();
-  await swipe(live, 300, true);
+  await cancelSwipe(live, 300);
   assert.deepEqual(await logs(), []);
   assert.equal(await page.locator(".row-action-tray").count(), 0);
-  await swipe(parked, 85);
+  await swipePhoneRow(parked, 85);
   assert.deepEqual(await page.locator(".row-action-tray button").allTextContents(), ["Changes"]);
   await button("Changes").tap();
   await button("Show diff for reconnect.txt").waitFor();
@@ -93,13 +91,16 @@ test("iPhone Git actions: inspect without attaching; review opens only the inten
   await button("Show diff for terminal.toml").waitFor();
   await button("Close").dispatchEvent("click"); // hidden on touch
   assert.deepEqual(await logs(), [["Diff", "2"], ["Diff", "2"], ["Diff", "0"]]);
+  assert.deepEqual(await page.evaluate(() => calls.filter(c => c.method === "Changes")), [
+    { method: "Changes", args: { id: "2", request: { kind: "working" } } },
+  ]);
   await button("Review in tmux").tap();
   await page.waitForFunction(() => !!window.finishReview);
   await button("‹ Sessions").tap();
   await page.evaluate(() => window.finishReview());
   assert.ok(await live.isVisible());
   assert.deepEqual((await logs()).slice(3), [["Review", "0"]]);
-  await swipe(live, 85);
+  await swipePhoneRow(live, 85);
   assert.deepEqual(await page.locator(".row-action-tray button").allTextContents(), ["Changes", "Review"]);
   await shot("swipe");
   await button("Review").tap();
@@ -110,13 +111,15 @@ test("iPhone Git actions: inspect without attaching; review opens only the inten
   await openPhoneRowDetails(page, sessions[1].name);
   await button("Review in tmux").tap();
   await page.evaluate(() => window.finishReview("Review refused"));
-  assert.match(await page.locator("#notice").innerText(), /Review refused/);
+  const refusal = page.getByRole("alertdialog");
+  await refusal.getByText(/Review refused/).waitFor();
+  await refusal.getByRole("button", { name: "OK" }).tap();
   await button("Review in tmux").tap();
   await page.evaluate(() => { window.parkSession("1"); window.finishReview(); });
   assert.ok(await button("Review in tmux").isDisabled());
   assert.deepEqual((await logs()).slice(6), [["Review", "1"], ["Review", "1"]]);
   await button("‹ Sessions").tap();
-  await swipe(parked, 300);
+  await swipePhoneRow(parked, 300);
   await button("Show diff for reconnect.txt").waitFor();
   assert.deepEqual((await logs()).slice(8), [["Diff", "2"]]);
   await button("Close").dispatchEvent("click"); // hidden on touch
@@ -138,6 +141,7 @@ test("iPhone Git actions: inspect without attaching; review opens only the inten
   await page.evaluate(() => { window.delayDiff = true; });
   await changes.tap();
   await page.waitForFunction(() => !!window.finishDiff);
+  await page.locator("#diff-sheet[open] [data-close]").dispatchEvent("click");
   await button("‹ Sessions").tap();
   await parked.tap();
   await page.evaluate(() => window.finishDiff());

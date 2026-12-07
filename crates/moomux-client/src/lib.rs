@@ -1,11 +1,12 @@
 //! Client for the existing `moomux serve` daemon. No UI or renderer dependencies.
 mod actions;
-pub use actions::Action;
+mod tailnet;
+pub use actions::{Action, ChangeRequest, UnpushedBase};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{io, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::net::TcpStream;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio::time::timeout;
 
 pub enum Endpoint {
@@ -15,6 +16,39 @@ pub enum Endpoint {
         host: String,
         port: u16,
     },
+}
+
+/// Resolves `host`, refuses any address that is neither loopback nor
+/// Tailscale, and sends tailnet traffic from the tailnet's own source address.
+async fn connect_tailnet(host: &str, port: u16) -> io::Result<TcpStream> {
+    let addrs: Vec<_> = tokio::net::lookup_host((host, port)).await?.collect();
+    let mut plans = Vec::new();
+    for addr in &addrs {
+        plans.push((
+            *addr,
+            tailnet::plan(addr.ip(), || tailnet::route_source(addr.ip()))?,
+        ));
+    }
+    let mut last = io::Error::other("no address for host");
+    for (addr, source) in plans {
+        let attempt = async {
+            let Some(source) = source else {
+                return TcpStream::connect(addr).await;
+            };
+            let socket = if addr.is_ipv4() {
+                TcpSocket::new_v4()?
+            } else {
+                TcpSocket::new_v6()?
+            };
+            socket.bind((source, 0).into())?;
+            socket.connect(addr).await
+        };
+        match attempt.await {
+            Ok(stream) => return Ok(stream),
+            Err(err) => last = err,
+        }
+    }
+    Err(last)
 }
 
 pub trait Socket: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -72,6 +106,22 @@ pub struct PullRequestStatus {
     pub mergeable: Option<String>,
     pub ci: Option<String>,
     pub unresolved: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "optional_metadata",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub checks: Option<Vec<CheckTiming>>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct CheckTiming {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
+    pub started_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -165,12 +215,21 @@ mod snapshot_metadata_tests {
 
     #[test]
     fn watch_git_metadata_survives_the_webview_round_trip() {
-        let view = json!({"git_ok":true,"dirty":true,"unpushed":true,
-            "pr":{"state":"OPEN","mergeable":"MERGEABLE","ci":"PASSING","unresolved":1}});
+        let view = json!({
+            "git_ok": true, "dirty": true, "unpushed": true,
+            "pr": {
+                "state": "OPEN", "mergeable": "MERGEABLE", "ci": "PENDING", "unresolved": 1,
+                "checks": [
+                    {"name":"build","workflow":"CI","started_at":"2026-12-06T03:21:00Z","completed_at":"2026-12-06T03:22:30Z"},
+                    {"name":"test","started_at":"2026-12-06T03:22:30Z"}
+                ]
+            }
+        });
         let snapshot: Snapshot = serde_json::from_value(json!({
             "sessions":[{"id":"0","name":"Compare terminal renderers","project":"Moomux",
                 "branch":"terminal/render-trial"}],
-            "views":{"0":view,"legacy":{},"partial":{"git_ok":null,"pr":{"state":"OPEN"}}}
+            "views":{"0":view,"legacy":{},"partial":{"git_ok":null,"pr":{"state":"OPEN"}},
+                "malformed":{"pr":{"ci":"PASSING","checks":true}}}
         }))
         .unwrap();
         let wire = serde_json::to_value(snapshot).unwrap();
@@ -180,6 +239,9 @@ mod snapshot_metadata_tests {
         }
         assert!(wire["views"]["legacy"]["git_ok"].is_null());
         assert!(wire["views"]["partial"]["pr"]["ci"].is_null());
+        assert!(wire["views"]["partial"]["pr"].get("checks").is_none());
+        assert_eq!(wire["views"]["malformed"]["pr"]["ci"], "PASSING");
+        assert!(wire["views"]["malformed"]["pr"].get("checks").is_none());
     }
 }
 
@@ -215,6 +277,24 @@ impl Watch {
         Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
             "status stream ended",
+        ))
+    }
+}
+
+/// A session's chat. Frames stay JSON: only the core and the UI know the
+/// message model, so the client and the host just pass them through.
+pub struct Conversation(tokio::io::Lines<BufReader<Stream>>);
+
+impl Conversation {
+    pub async fn next_frame(&mut self) -> io::Result<Value> {
+        while let Some(line) = self.0.next_line().await? {
+            if !line.is_empty() {
+                return Ok(serde_json::from_str(&line)?);
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "chat stream ended",
         ))
     }
 }
@@ -283,7 +363,36 @@ impl Endpoint {
         timeout(Duration::from_secs(15), async {
             let mut socket = self.connect().await?;
             request(&mut socket, json!({"method":"Watch"})).await?;
+            // Without a nudge the first snapshot waits for the core's next
+            // tick, up to 2 s. Cores before v0.6.25 could lose a nudge that
+            // arrives with the request and drop the stream; later ones read it.
+            socket.write_all(b"{\"nudge\":true}\n").await?;
             Ok(Watch(BufReader::new(socket).lines()))
+        })
+        .await?
+    }
+
+    /// Opens the session's chat stream. The core answers one line first, so
+    /// an older core's `unknown method` arrives here as an error.
+    pub async fn conversation(&self, id: &str) -> io::Result<Conversation> {
+        #[derive(Deserialize)]
+        struct Ack {}
+        timeout(Duration::from_secs(15), async {
+            let mut socket = self.connect().await?;
+            request(
+                &mut socket,
+                json!({"method":"Conversation","args":{"id":id}}),
+            )
+            .await?;
+            let mut lines = BufReader::new(socket).lines();
+            let first = lines.next_line().await?.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "incomplete Conversation response",
+                )
+            })?;
+            serde_json::from_str::<Response<Ack>>(&first)?.into_result()?;
+            Ok(Conversation(lines))
         })
         .await?
     }
@@ -301,7 +410,7 @@ impl Endpoint {
             #[cfg(unix)]
             Self::Unix(path) => Ok(Box::new(tokio::net::UnixStream::connect(path).await?)),
             Self::Tcp { host, port } => {
-                let socket = TcpStream::connect((host.as_str(), *port)).await?;
+                let socket = connect_tailnet(host, *port).await?;
                 // A silently dead path (sleep, NAT, tailnet change) must surface
                 // as a read error within about a minute, not leave Watch stale.
                 let keepalive = socket2::TcpKeepalive::new()
@@ -340,7 +449,13 @@ impl Endpoint {
             socket.shutdown().await?;
             let mut reply = Vec::new();
             socket.read_to_end(&mut reply).await?;
-            Ok::<_, io::Error>(serde_json::from_slice(&reply)?)
+            match serde_json::from_slice(&reply) {
+                Err(err) if err.is_eof() => Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "The computer disconnected before sending a complete reply.",
+                )),
+                result => Ok(result?),
+            }
         })
         .await?
     }
@@ -352,7 +467,7 @@ impl Endpoint {
 
     /// Attach only if Capture still lists the session. A session parked between
     /// the Capture and the Attach is revived; that race is accepted.
-    pub async fn attach_live(&self, id: &str, cols: u16, rows: u16) -> io::Result<Attachment> {
+    async fn attach_live(&self, id: &str, cols: u16, rows: u16) -> io::Result<Attachment> {
         if !self.capture(&[id.to_string()]).await?.contains_key(id) {
             return Err(io::Error::other("Session is no longer live"));
         }

@@ -5,13 +5,13 @@
     <button id="inspector-mergeright" title="Open this session’s pull request in MergeRight" :hidden="!mergeRightShown" :disabled="!ready" @click="run(s => tools().openMergeRight(s))"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3.5 1.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 4v5m0 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12.5 14.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0-4V7a2 2 0 0 0-2-2H8"/></svg>MergeRight</button>
     <button id="inspector-edit" title="Edit this session’s name and agent" :disabled="!ready"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 14l1-4L12 1l3 3-9 9z M10 3l3 3"/></svg>Edit</button>
     <button id="inspector-review" :title="reviewTitle" :disabled="reviewDisabled" @click="review"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M1 4h5M3.5 1.5v5m9-5-9 13M10 12h5"/></svg>Review</button>
-    <button id="inspector-diff-tool" :title="toolTitle" :hidden="!macDesktop" :disabled="toolDisabled" @click="openDiffTool"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M1.5 2.5h13v11h-13z M8 2.5v11"/></svg>Diff Tool</button>
+    <button id="inspector-diff-tool" :title="toolTitle" :hidden="!macDesktop && !tools()?.openDiffTool" :disabled="toolDisabled" @click="openDiffTool"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M1.5 2.5h13v11h-13z M8 2.5v11"/></svg>Diff Tool</button>
   </span>
   <section id="create-hint" :hidden="!store.detail?.hint"><h2 hidden>Last Action</h2><p id="create-hint-text">{{ store.detail?.hint || "" }}</p></section>
   <dl id="mac-inspector-fields" :hidden="!session" @contextmenu="openMenu($event, false)" @keydown="onKey">
     <template v-for="row in rows" :key="row.label">
       <dt>{{ row.label }}</dt>
-      <dd><button v-if="row.url" class="inspector-link" :disabled="!ready" :title="`Open ${row.label} in Moomux`"
+      <dd><DomNode v-if="row.node" :node="row.node" /><button v-else-if="row.url" class="inspector-link" :disabled="!ready" :title="`Open ${row.label} in Moomux`"
         aria-keyshortcuts="Shift+F10 ContextMenu" @click="run(() => tools().openTag(row.url))">{{ row.value }}</button><template v-else>{{ row.value }}</template></dd>
     </template>
   </dl>
@@ -22,8 +22,11 @@
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { store } from "../store.js";
 import ParkedAttach from "./ParkedAttach.vue";
+import DomNode from "./DomNode.vue";
+import { checkTimings } from "../check-timings.js";
+import { copyText } from "../clipboard.js";
 import { macDesktop } from "../platform.js";
-import { changeSummary, copyText, creationDate, lastOpened, prStatus, webTag } from "../mac-inspector.js";
+import { changeSummary, creationDate, lastOpened, prStatus, webTag } from "../mac-inspector.js";
 
 const tools = () => store.inspectorTools;
 const session = shallowRef(null);
@@ -47,8 +50,8 @@ const reviewDisabled = computed(() => {
 });
 const mergeRightShown = computed(() => { tick.value; return !!session.value && !!tools()?.mergeRight?.(session.value); });
 const toolDisabled = computed(() => !ready.value || !tools()?.openDiffTool || !session.value?.worktree_path?.startsWith("/") || !executable.value.trim());
-const toolTitle = computed(() => tools()?.openDiffTool ? "Open this worktree in the diff tool from Settings (⌘D)" :
-  "A Mac diff tool can only open a local session");
+const toolTitle = computed(() => tools()?.openDiffTool ? `Open this worktree in the diff tool from Settings${macDesktop ? " (⌘D)" : ""}` :
+  "A diff tool can only open a local session");
 const firstPrompt = computed(() => session.value ? view.value?.prompt || session.value.prompt || "" : "");
 
 const rows = computed(() => {
@@ -62,11 +65,15 @@ const rows = computed(() => {
     ["Branch", s.branch || ""], ["Worktree", s.worktree_path || ""],
     ["tmux", tmux],
     ...[
-      ["Changes", summaryText.value], ["PR status", prStatus(v?.pr)],
+      ["Changes", summaryText.value], ["PR status", prStatus(v?.pr)], ["Check times", v?.pr?.checks],
       ["Created", creationDate(s.created_at)], ["Last opened", lastOpened(s.last_opened)],
       ["Ticket", s.ticket], ["PR", s.pr], ["Renderer", tools()?.renderer?.(s.id)],
     ].filter(([, value]) => value),
-  ].map(([label, value]) => ({ label, value, url: tools()?.openTag && (label === "Ticket" || label === "PR") && webTag(value) }));
+  ].flatMap(([label, value]) => {
+    const node = label === "Check times" ? checkTimings(value) : null;
+    if (label === "Check times" && !node) return [];
+    return [{ label, value, node, url: tools()?.openTag && (label === "Ticket" || label === "PR") && webTag(value) }];
+  });
 });
 
 const setError = message => { store.paneError = message; };

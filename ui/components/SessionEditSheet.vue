@@ -18,7 +18,7 @@ const tags = ref(false), busy = ref(false), loading = ref(false), error = ref(""
 const name = ref(""), agent = ref("claude"), dangerous = ref(false), ticket = ref(""), pr = ref("");
 const agents = ref([]), title = ref(""), center = ref(null), keyboard = ref(false);
 
-const editingAgent = computed(() => mac.value && !tags.value);
+const editingAgent = computed(() => !tags.value);
 // Re-checked on every update: a short Watch drop must not strand the sheet.
 const unavailable = computed(() => { tick.value; return !!draft.value && !options.value.lookup(draft.value.id); });
 const shownError = computed(() => unavailable.value ? gone : error.value);
@@ -40,7 +40,7 @@ async function open(id, wantTags = false) {
   const { lookup, call, hideSurface } = options.value;
   const s = lookup(id);
   if (!s || (draft.value && sheet.value.open)) return;
-  const withAgent = mac.value && !wantTags;
+  const withAgent = !wantTags;
   const current = draft.value = { id, tags: wantTags, name: s.name, agent: s.agent || "claude",
     dangerous: !!s.dangerous, ticket: s.ticket || "", pr: s.pr || "" };
   tags.value = wantTags;
@@ -52,7 +52,7 @@ async function open(id, wantTags = false) {
   agents.value = [current.agent];
   agent.value = current.agent;
   dangerous.value = current.dangerous;
-  title.value = mac.value ? `${wantTags ? "Tags for" : "Edit"} “${s.name}”` : wantTags ? "Tags" : "Rename session";
+  title.value = mac.value ? `${wantTags ? "Tags for" : "Edit"} “${s.name}”` : wantTags ? "Tags" : "Edit session";
   error.value = "";
   hideSurface(true);
   sheet.value.showModal();
@@ -110,7 +110,7 @@ async function submit() {
         current.name = n; // A refused agent change must not replay a successful rename.
       }
       const a = agent.value, flag = a !== "opencode" && dangerous.value;
-      if (mac.value && (a !== current.agent || flag !== current.dangerous)) {
+      if (a !== current.agent || flag !== current.dangerous) {
         await send("SetSessionAgent", { agent: a, dangerous: flag });
       }
     }
@@ -139,7 +139,7 @@ Object.assign(api, { open, update });
     <div id="edit-tag-fields" :hidden="!tags"><label><span>{{ mac ? "Ticket" : "Ticket URL" }}</span><input ref="ticketInput" name="ticket" v-model="ticket" :placeholder="mac ? undefined : 'Ticket URL'" autocapitalize="none" :disabled="busy"></label>
       <label><span>{{ mac ? "PR" : "PR URL" }}</span><input name="pr" v-model="pr" :placeholder="mac ? undefined : 'PR URL'" autocapitalize="none" :disabled="busy"></label></div>
     <p class="error" role="alert">{{ shownError }}</p>
-    <button type="button" id="cancel-session-edit" :disabled="busy" @click="sheet.close()">Cancel</button><button id="save-session-edit" :disabled="saveDisabled">{{ !mac && !tags ? "Rename" : "Save" }}</button>
+    <button type="button" id="cancel-session-edit" :disabled="busy" @click="sheet.close()">Cancel</button><button id="save-session-edit" :disabled="saveDisabled">Save</button>
   </form>
 </dialog>
 </template>

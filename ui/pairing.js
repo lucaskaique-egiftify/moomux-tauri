@@ -1,15 +1,18 @@
-const notALink = "This isn't a moomux pairing link.";
+export const notALink ="This isn't a moomux pairing link.";
 const outsideTailnet = "This link points outside your tailnet. Enter the address manually if you meant it.";
 
 // Watch rejects with the Rust transport's display string. A refused TCP
 // connection never reached a listener; an unread EOF/reset did reach one.
-export function iphoneConnectionHint(error, name, answered) {
+export function phoneConnectionHint(error, name, answered, device = "phone") {
   const message = String(error);
   if (!answered && (message === "status stream ended" || /^connection reset by peer\b/i.test(message))) {
-    return `${name} refused this iPhone. Sign in to Tailscale here with the same account as ${name}.`;
+    return `${name} refused this ${device}. Sign in to Tailscale here with the same account as ${name}.`;
+  }
+  if (/^Tailscale is not connected on this device/.test(message)) {
+    return `Tailscale is off on this phone. Turn it on, then try ${name} again.`;
   }
   if (/^(?:connection refused|(?:operation |connection )?timed out|deadline has elapsed|failed to lookup address information|network is (?:unreachable|down)|no route to host|host is down)\b/i.test(message)) {
-    return `Can't reach ${name}. Check that Tailscale is on, on this iPhone and on ${name}, and that it's awake.`;
+    return `Can't reach ${name}. Check that Tailscale is on, on this ${device} and on ${name}, and that it's awake.`;
   }
 }
 

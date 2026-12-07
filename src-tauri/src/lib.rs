@@ -1,33 +1,53 @@
 use moomux_client::{Endpoint, Snapshot};
-#[cfg(target_os = "macos")]
-mod mac_project_folder;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod project_folder;
 #[cfg(target_os = "macos")]
 mod mac_fonts;
-#[cfg(target_os = "macos")]
-mod mac_attention;
-#[cfg(target_os = "macos")]
-mod mac_waiting_menu;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod desktop_fonts;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod attention;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod waiting_menu;
+// Unix code: the Mac and Ubuntu launch a diff tool on a session's local worktree.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod mac_diff_tool;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod mac_terminal_link;
+// Test-compiled on the Mac too: only the pure name and format rules run there.
+#[cfg(any(target_os = "linux", windows, test))]
+mod desktop_copy;
+// Every platform's preview copies take their file name from here.
+mod safe_name;
+#[cfg(any(target_os = "linux", windows, test))]
+mod desktop_mergeright;
 #[cfg(target_os = "macos")]
 mod inspector_tag;
-#[cfg(target_os = "macos")]
+// Unix PTY code: the Mac and Ubuntu attach a local session through their own tmux client.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod local_pty;
 #[cfg(target_os = "ios")]
 mod pairing_scanner;
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 mod phone_refresh;
+// Notification rules for both phones; compiled for tests everywhere.
+#[cfg(any(target_os = "ios", target_os = "android", test))]
+mod refresh_ledger;
 #[cfg(target_os = "ios")]
 mod phone_terminal_link;
-#[cfg(target_os = "ios")]
-mod phone_browser;
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "linux", windows))]
+mod session_browser;
 #[cfg(any(target_os = "ios", target_os = "macos"))]
+mod phone_browser;
+#[cfg(any(target_os = "linux", windows))]
+mod desktop_browser;
+#[cfg(target_os = "linux")]
+mod linux_drop;
+#[cfg(any(target_os = "ios", target_os = "android", target_os = "macos", target_os = "linux", windows))]
 mod web_url;
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 mod swift_defaults;
-#[cfg(any(target_os = "ios", target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod clipboard;
 use std::{collections::HashMap, sync::Mutex};
 use tauri::{
@@ -87,6 +107,41 @@ fn endpoint(host: &str) -> Result<Endpoint, String> {
     Err("Enter the tailnet hostname of your core".into())
 }
 
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+mod desktop_changes;
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", windows))]
+mod open_url;
+
+/// The bundled page's origin: `tauri://localhost` on macOS, iOS and Linux, and
+/// `http(s)://tauri.localhost` on Windows and Android, where the webview cannot serve a custom scheme.
+fn bundled_origin(origin: &tauri::Url) -> bool {
+    match (origin.scheme(), origin.host_str()) {
+        ("tauri", Some("localhost")) => true,
+        ("http" | "https", Some("tauri.localhost")) => origin.port().is_none(),
+        _ => false,
+    }
+}
+
+/// Native commands that touch local files or apps accept only the bundled main page.
+fn require_main_window(window: &tauri::WebviewWindow, refusal: &str) -> Result<(), String> {
+    let origin = window.url().map_err(|e| e.to_string())?;
+    let bundled = bundled_origin(&origin);
+    // `cargo tauri dev` serves the same bundle from its own local server.
+    #[cfg(debug_assertions)]
+    let bundled = bundled
+        || tauri::Manager::config(window).build.dev_url.as_ref().is_some_and(|dev| dev.origin() == origin.origin());
+    if window.label() == "main" && bundled {
+        return Ok(());
+    }
+    Err(refusal.into())
+}
+
+/// A terminal file link sends at most a 1 KiB name and 8 MiB of bytes as base64.
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "linux", windows))]
+fn terminal_file_too_large(name: &str, data: &str) -> bool {
+    name.len() > 1024 || data.len() > (8 * 1024 * 1024usize).div_ceil(3) * 4
+}
+
 fn tcp_address(address: &str) -> Result<(String, u16), String> {
     use std::net::Ipv6Addr;
     const DEFAULT_PORT: u16 = 45876;
@@ -130,10 +185,12 @@ struct ActiveComputer {
 
 #[derive(Default)]
 struct Connections {
-    #[cfg(target_os = "macos")]
-    dock: mac_attention::DockBadge,
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    dock: attention::DockBadge,
     host: Option<String>,
     watch: Option<WatchHandle>,
+    // One chat at a time: only the selected session shows one.
+    chat: Option<StreamHandle>,
     panes: HashMap<String, PaneHandle>,
 }
 
@@ -226,7 +283,7 @@ async fn switch_computer(
     };
     let closed = {
         let mut connections = active.connections.lock().unwrap();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
             let changed = connections.host.as_ref() != Some(&host);
             connections.dock.switch(changed);
@@ -240,10 +297,13 @@ async fn switch_computer(
         if let Some(watch) = connections.watch.take() {
             closed.push(watch.stream.stop());
         }
+        if let Some(chat) = connections.chat.take() {
+            closed.push(chat.stop());
+        }
         closed
     };
-    #[cfg(target_os = "macos")]
-    mac_attention::refresh(&_app);
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    attention::refresh(&_app);
     // A cancellation request alone is not proof the old Attach and Watch
     // sockets have been dropped. New UI is loaded only after this barrier.
     for stream in closed {
@@ -289,19 +349,19 @@ async fn watch(
     let (refresh, mut refresh_requests) = mpsc::channel::<oneshot::Sender<Result<(), String>>>(1);
     // Reloading the webview or choosing a computer must release the old socket,
     // even when the old host has stopped sending snapshots.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     let generation;
     {
         let mut connections = active.connections.lock().unwrap();
         connections.check_host(&host)?;
         connections.watch.replace(WatchHandle { stream: handle, refresh });
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
             generation = connections.dock.next_watch();
         }
     }
-    #[cfg(target_os = "macos")]
-    mac_attention::refresh(&_app);
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    attention::refresh(&_app);
     let result = tokio::select! {
         biased;
         _ = cancelled => Ok(()),
@@ -336,22 +396,56 @@ async fn watch(
                         return Err(e);
                     }
                 };
-                #[cfg(target_os = "ios")]
+                #[cfg(any(target_os = "ios", target_os = "android"))]
                 phone_refresh::foreground(&host, &snapshot);
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 if active.connections.lock().unwrap().dock.adopt(generation, &snapshot) {
-                    mac_attention::refresh(&_app);
+                    attention::refresh(&_app);
                 }
                 snapshots.send(snapshot)
                     .map_err(|e| e.to_string())?;
             }
         } => result
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     if active.connections.lock().unwrap().dock.disconnected(generation) {
-        mac_attention::refresh(&_app);
+        attention::refresh(&_app);
     }
     result
+}
+
+#[tauri::command]
+async fn conversation(
+    host: String,
+    id: String,
+    frames: Channel<serde_json::Value>,
+    active: State<'_, ActiveComputer>,
+) -> Result<(), String> {
+    let (handle, cancelled, _done) = StreamHandle::new();
+    {
+        let mut connections = active.connections.lock().unwrap();
+        connections.check_host(&host)?;
+        // Replacing the handle drops its cancel sender, which ends the old chat.
+        connections.chat.replace(handle);
+    }
+    tokio::select! {
+        biased;
+        _ = cancelled => Ok(()),
+        result = async {
+            let mut chat = endpoint(&host)?.conversation(&id).await.map_err(|e| e.to_string())?;
+            loop {
+                let frame = chat.next_frame().await.map_err(|e| e.to_string())?;
+                frames.send(frame).map_err(|e| e.to_string())?;
+            }
+        } => result
+    }
+}
+
+#[tauri::command]
+fn conversation_stop(active: State<'_, ActiveComputer>) {
+    if let Some(chat) = active.connections.lock().unwrap().chat.take() {
+        drop(chat.stop());
+    }
 }
 
 enum Input {
@@ -360,7 +454,7 @@ enum Input {
 }
 
 struct PaneHandle {
-    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    #[cfg(any(target_os = "ios", target_os = "macos", target_os = "windows", target_os = "linux"))]
     session: String,
     input: mpsc::Sender<Input>,
     stream: StreamHandle,
@@ -374,8 +468,6 @@ struct AttachRequest {
     cols: u16,
     rows: u16,
     native: bool,
-    #[serde(default)]
-    explicit: bool,
 }
 
 #[tauri::command]
@@ -394,7 +486,6 @@ async fn attach(
         mut cols,
         mut rows,
         native,
-        explicit,
     } = request;
     let endpoint = endpoint(&host)?;
     let (tx, mut rx) = mpsc::channel(64);
@@ -405,7 +496,7 @@ async fn attach(
         connections
             .panes
             .insert(instance.clone(), PaneHandle {
-                #[cfg(any(target_os = "ios", target_os = "macos"))]
+                #[cfg(any(target_os = "ios", target_os = "macos", target_os = "windows", target_os = "linux"))]
                 session: id.clone(),
                 input: tx,
                 stream,
@@ -427,22 +518,36 @@ async fn attach(
                 Err("Ghostty is unavailable".into())
             }
         };
-        #[cfg(target_os = "macos")]
-        if host.is_empty() && std::env::var_os("MOOMUX_STREAM_LOCAL").is_none() {
-            let sessions = endpoint.sessions().await.map_err(|e| e.to_string())?;
-            let target = sessions
-                .into_iter()
-                .find(|s| s.id == id)
+        // A session on this computer attaches through its own tmux client. When that cannot open
+        // (no tmux target, tmux missing), it falls back to the core's stream below, like a
+        // remote session. MOOMUX_STREAM_LOCAL forces the stream: the Mac tests set it to
+        // exercise that path against a local core.
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let local = if host.is_empty() && std::env::var_os("MOOMUX_STREAM_LOCAL").is_none() {
+            let target = endpoint
+                .sessions()
+                .await
+                .ok()
+                .and_then(|sessions| sessions.into_iter().find(|s| s.id == id))
                 .map(|s| s.tmux_session)
-                .filter(|s| !s.is_empty())
-                .ok_or("Session has no local tmux target")?;
-            let pty = local_pty::Pane::open(&target, cols, rows)
-                .map_err(|e| format!("Local tmux: {e}"))?;
+                .filter(|s| !s.is_empty());
+            target.and_then(|target| match local_pty::Pane::open(&target, cols, rows) {
+                Ok(pty) => Some(pty),
+                Err(error) => {
+                    eprintln!("Local tmux unavailable, using the core's stream: {error}");
+                    None
+                }
+            })
+        } else {
+            None
+        };
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(pty) = local {
             loop {
                 tokio::select! {
                     n = pty.read(&mut buffer) => {
                         let n = n.map_err(|e| e.to_string())?;
-                        if n == 0 { return Err("Local tmux client exited".into()); }
+                        if n == 0 { return Err("Terminal disconnected.".into()); }
                         output(&buffer[..n]).await?;
                     }
                     input = rx.recv() => match input {
@@ -454,13 +559,10 @@ async fn attach(
             }
         }
         let mut generation = 0;
-        let mut pane = if explicit {
-            // Preserve the existing stale-row guard for a deliberate Attach.
-            endpoint.attach_live(&id, cols, rows).await
-        } else {
-            endpoint.attach_existing(&id, cols, rows).await
-        }
-        .map_err(|e| e.to_string())?;
+        let mut pane = endpoint
+            .attach_existing(&id, cols, rows)
+            .await
+            .map_err(|e| e.to_string())?;
         loop {
             let (mut read, mut write) = tokio::io::split(pane.stream);
             loop {
@@ -585,10 +687,7 @@ fn mergeright_link(
             open: bool,
         ) -> bool;
     }
-    let origin = window.url().map_err(|e| e.to_string())?;
-    if window.label() != "main" || origin.scheme() != "tauri" || origin.host_str() != Some("localhost") {
-        return Err("Only the local inspector can open MergeRight.".into());
-    }
+    crate::require_main_window(&window, "Only the local inspector can open MergeRight.")?;
     let c = |tag: Option<String>| tag.and_then(|t| std::ffi::CString::new(t).ok());
     let (pr, ticket) = (c(pr), c(ticket));
     let ptr = |t: &Option<std::ffi::CString>| t.as_ref().map_or(std::ptr::null(), |t| t.as_ptr());
@@ -602,10 +701,7 @@ fn open_keyboard_settings(window: tauri::WebviewWindow) -> Result<(), String> {
     extern "C" {
         fn moomux_open_keyboard_settings() -> bool;
     }
-    let origin = window.url().map_err(|e| e.to_string())?;
-    if window.label() != "main" || origin.scheme() != "tauri" || origin.host_str() != Some("localhost") {
-        return Err("Only the local settings can open System Settings.".into());
-    }
+    crate::require_main_window(&window, "Only the local settings can open System Settings.")?;
     if unsafe { moomux_open_keyboard_settings() } { Ok(()) } else { Err("Couldn’t open System Settings.".into()) }
 }
 
@@ -668,7 +764,8 @@ fn on_ios_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
-    #[cfg(target_os = "ios")]
+    // Background refresh and needs-input notifications (phone_refresh.rs).
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     let builder = builder.append_invoke_initialization_script("window.moomuxPhoneRefresh = true;");
     #[cfg(desktop)]
     let builder = builder.append_invoke_initialization_script("window.moomuxDesktop = true;");
@@ -684,6 +781,12 @@ pub fn run() {
     };
     #[cfg(target_os = "linux")]
     let builder = builder.append_invoke_initialization_script("window.moomuxLocalSocket = true;");
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    let builder = builder.plugin(tauri_plugin_window_state::Builder::default().build());
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(tauri_plugin_dialog::init());
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    let builder = builder.plugin(tauri_plugin_notification::init());
     #[cfg(all(target_os = "macos", debug_assertions, feature = "desktop-webdriver"))]
     let builder = match std::env::var("TAURI_WEBDRIVER_PORT")
         .ok()
@@ -694,7 +797,7 @@ pub fn run() {
     };
     let app = builder
         .setup(|_app| {
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "ios", target_os = "android"))]
             phone_refresh::install(_app.handle());
             #[cfg(target_os = "ios")]
             {
@@ -706,8 +809,8 @@ pub fn run() {
                     moomux_enable_phone_navigation(web.inner())
                 })?;
             }
-            #[cfg(target_os = "macos")]
-            mac_attention::install(_app.handle());
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            attention::install(_app.handle());
             #[cfg(target_os = "macos")]
             {
                 use tauri::Manager;
@@ -738,24 +841,30 @@ pub fn run() {
             set_appearance,
             #[cfg(any(target_os = "ios", target_os = "macos"))]
             swift_defaults::swift_defaults,
-            #[cfg(any(target_os = "ios", target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "ios", target_os = "macos", target_os = "linux", target_os = "windows"))]
             clipboard::write_clipboard,
             #[cfg(target_os = "macos")]
             mac_fonts::list_font_families,
-            #[cfg(target_os = "macos")]
-            mac_project_folder::choose_project_folder,
-            #[cfg(target_os = "macos")]
-            mac_attention::set_waiting_menu_emoji,
-            #[cfg(target_os = "macos")]
-            mac_attention::set_waiting_selection,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            desktop_fonts::list_font_families,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            project_folder::choose_project_folder,
+            #[cfg(target_os = "linux")]
+            linux_drop::read_dropped_file,
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            attention::set_waiting_menu_emoji,
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            attention::set_waiting_selection,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             mac_diff_tool::open_local_diff_tool,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             mac_terminal_link::open_mac_terminal_binary,
             #[cfg(target_os = "macos")]
             mac_terminal_link::open_mac_terminal_url,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             mac_terminal_link::reveal_mac_terminal_file,
+            #[cfg(any(target_os = "linux", windows))]
+            desktop_mergeright::mergeright_installed,
             #[cfg(target_os = "macos")]
             inspector_tag::open_inspector_tag,
             #[cfg(target_os = "macos")]
@@ -764,32 +873,42 @@ pub fn run() {
             open_keyboard_settings,
             #[cfg(target_os = "ios")]
             pairing_scanner::scan_pairing_qr,
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "ios", target_os = "android"))]
             phone_refresh::sync_phone_refresh_hosts,
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "ios", target_os = "android"))]
             phone_refresh::phone_notice_route,
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "ios", target_os = "android"))]
             phone_refresh::claim_phone_notice,
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "ios", target_os = "android"))]
             phone_refresh::set_phone_visible,
             #[cfg(target_os = "ios")]
             phone_terminal_link::phone_terminal_link,
             #[cfg(target_os = "ios")]
             phone_browser::phone_browser,
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "ios", target_os = "macos"))]
             phone_browser::sweep_phone_browsers,
-            #[cfg(target_os = "ios")]
-            phone_browser::open_external_url,
+            #[cfg(target_os = "macos")]
+            phone_browser::mac_browser,
+            #[cfg(any(target_os = "linux", windows))]
+            desktop_browser::sweep_phone_browsers,
+            #[cfg(any(target_os = "linux", windows))]
+            desktop_browser::mac_browser,
             #[cfg(target_os = "ios")]
             phone_terminal_link::phone_merge_target,
             take_pairing_links,
             watch,
             refresh_watch,
+            conversation,
+            conversation_stop,
             switch_computer,
             attach,
             detach,
             keys,
             resize,
+            #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+            desktop_changes::local_changes,
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", windows))]
+            open_url::open_external_url,
             session_action
         ])
         .build(tauri::generate_context!())
@@ -798,4 +917,19 @@ pub fn run() {
     app.run(on_ios_event);
     #[cfg(not(target_os = "ios"))]
     app.run(|_, _| {});
+}
+
+#[cfg(test)]
+mod origin_tests {
+    #[test]
+    fn only_the_bundled_page_counts_as_the_main_window() {
+        let ok = |url: &str| super::bundled_origin(&url.parse().unwrap());
+        assert!(ok("tauri://localhost/index.html"));
+        assert!(ok("http://tauri.localhost/"));
+        assert!(ok("https://tauri.localhost/index.html"));
+        assert!(!ok("http://tauri.localhost:8080/"));
+        assert!(!ok("https://example.com/"));
+        assert!(!ok("http://localhost/"));
+        assert!(!ok("https://tauri.localhost.example.com/"));
+    }
 }

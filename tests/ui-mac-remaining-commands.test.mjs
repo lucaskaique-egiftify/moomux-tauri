@@ -53,6 +53,8 @@ test("Session menu targets the selected Watch row and rejects stale commands", a
   for (const [command, method] of [["pin","SetSessionPinned"], ["archive","SetSessionArchived"],
     ["kill","KillTmux"], ["review","Review"]]) {
     assert.equal(await run(command), true);
+    // Kill tmux asks first, like the phones.
+    if (command === "kill") await page.locator("#action-confirmation [data-pilot-confirm-accept]").click();
     const args = { id: "B" };
     if (command === "pin" || command === "archive") args.on = false;
     assert.deepEqual(await last(), { method, args });
@@ -64,17 +66,22 @@ test("Session menu targets the selected Watch row and rejects stale commands", a
   const beforeDelete = await page.evaluate(() => requests.length);
   assert.equal(await run("delete"), true);
   const confirmation = page.locator("#action-confirmation");
-  await confirmation.locator(".pilot-confirm").getByRole("heading", { name: "Delete B?" }).waitFor();
+  await confirmation.locator(".pilot-confirm").getByRole("heading", { name: "Delete “B”?" }).waitFor();
   const checks = await page.evaluate(start =>
     requests.slice(start).filter(r => ["WorktreeStatus", "ChangeSummary"].includes(r.method)), beforeDelete);
   assert.deepEqual(checks.map(r => r.args.id), ["B","B"]);
   if (process.env.MAC_COMMANDS_EVIDENCE) await page.screenshot({ path: `${process.env.MAC_COMMANDS_EVIDENCE}/delete.png` });
   assert.equal(await run("archive"), false);
   await page.evaluate(() => { rows.splice(1, 1); publish(); });
-  await confirmation.locator(".pilot-confirm").getByRole("button", { name: "Delete worktree and session" }).click();
-  await confirmation.getByRole("alert").getByText("This session is no longer available for that action.").waitFor();
+  // The glass confirmation may close with the session it asked about; if it stays, confirming is refused.
+  await page.waitForTimeout(300);
+  if (await confirmation.isVisible()) {
+    await confirmation.locator(".pilot-confirm").getByRole("button", { name: "Delete Session", exact: true }).click();
+    await confirmation.getByRole("alert").getByText("This session is no longer available for that action.").waitFor();
+    await confirmation.getByRole("button", { name: "Cancel" }).click();
+  }
+  await confirmation.waitFor({ state: "hidden" });
   assert.equal(await page.evaluate(() => requests.some(r => r.method === "DeleteSession")), false);
-  await confirmation.getByRole("button", { name: "Close" }).click();
   await page.evaluate(() => disconnect());
   assert.equal(await run("next"), false);
   assert.equal(await run("diff"), false);

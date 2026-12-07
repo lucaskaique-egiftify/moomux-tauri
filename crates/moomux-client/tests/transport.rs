@@ -13,6 +13,27 @@ async fn server() -> (TcpListener, Endpoint) {
     (listener, endpoint)
 }
 
+// The core sends its first snapshot on its next tick, up to 2 s away, unless
+// asked: the list stayed empty that long on every launch and reconnect.
+#[tokio::test]
+async fn watch_asks_for_its_first_snapshot_at_once() {
+    let (listener, endpoint) = server().await;
+    let daemon = async {
+        let mut peer = BufReader::new(listener.accept().await.unwrap().0);
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        assert_eq!(line, "{\"method\":\"Watch\"}\n");
+        line.clear();
+        tokio::time::timeout(std::time::Duration::from_secs(1), peer.read_line(&mut line))
+            .await
+            .expect("no nudge after the Watch request")
+            .unwrap();
+        assert_eq!(line, "{\"nudge\":true}\n");
+    };
+    let client = async { endpoint.watch().await.unwrap() };
+    tokio::join!(daemon, client);
+}
+
 #[tokio::test]
 async fn watch_nudge_keeps_the_same_socket_and_buffered_frames() {
     let (listener, endpoint) = server().await;
@@ -21,6 +42,9 @@ async fn watch_nudge_keeps_the_same_socket_and_buffered_frames() {
         let mut line = String::new();
         peer.read_line(&mut line).await.unwrap();
         assert_eq!(line, "{\"method\":\"Watch\"}\n");
+        line.clear();
+        peer.read_line(&mut line).await.unwrap(); // watch()'s own first nudge
+        assert_eq!(line, "{\"nudge\":true}\n");
         peer.write_all(b"{\"sessions\":[],\"views\":{}}\n{\"sessions\":[],\"views\":{},\"err\":\"buffered\"}\n")
             .await.unwrap();
         line.clear();
@@ -162,6 +186,11 @@ async fn watch_keeps_sessions_when_optional_update_metadata_is_missing_or_malfor
         let mut request = String::new();
         peer.read_line(&mut request).await.unwrap();
         assert_eq!(request, "{\"method\":\"Watch\"}\n");
+        // Read watch()'s nudge: closing with it unread resets the socket,
+        // and the client can lose the snapshots still in flight.
+        request.clear();
+        peer.read_line(&mut request).await.unwrap();
+        assert_eq!(request, "{\"nudge\":true}\n");
         for update in [
             None,
             Some(serde_json::json!({"latest":42})),
@@ -196,6 +225,11 @@ async fn watcher_warning_preserves_sessions_and_the_next_snapshot_replaces_them(
         let mut request = String::new();
         peer.read_line(&mut request).await.unwrap();
         assert_eq!(request, "{\"method\":\"Watch\"}\n");
+        // Read watch()'s nudge: closing with it unread resets the socket,
+        // and the client can lose the snapshots still in flight.
+        request.clear();
+        peer.read_line(&mut request).await.unwrap();
+        assert_eq!(request, "{\"nudge\":true}\n");
         let snapshots = [
             r#"{"views":{},"sessions":[{"id":"1","name":"trial","project":"p","agent":"codex"}],"err":"agent data unavailable"}"#,
             r#"{"views":{},"sessions":[]}"#,
@@ -275,8 +309,11 @@ async fn attach_existing_falls_back_to_live_checked_attach_on_older_cores() {
     let unknown = "{\"err\":\"unknown method \\\"AttachExisting\\\"\"}\n";
     let none = |_| Duration::ZERO;
 
-    // (a) Live session: AttachExisting, Capture, then Attach.
+    // (a) A dropped Capture reply is reported as a disconnect. A new attempt
+    // checks liveness again before falling back to Attach.
     let daemon = async {
+        assert_eq!(answer(unknown).await["method"], "AttachExisting");
+        assert_eq!(answer("").await["method"], "Capture");
         assert_eq!(answer(unknown).await["method"], "AttachExisting");
         let capture = answer("{\"result\":{\"screens\":{\"a\":\"\"}}}\n").await;
         assert_eq!(capture, serde_json::json!({"method":"Capture","args":{"ids":["a"]}}));
@@ -285,11 +322,18 @@ async fn attach_existing_falls_back_to_live_checked_attach_on_older_cores() {
         assert_eq!(attach["args"]["id"], "a");
     };
     // Bounded so a missing fallback fails instead of hanging on the next accept.
-    let (_, attached) = tokio::time::timeout(Duration::from_secs(5), async {
-        tokio::join!(daemon, endpoint.attach_existing("a", 80, 24))
-    })
-    .await
-    .expect("fallback never sent Capture and Attach");
+    let client = async {
+        let error = endpoint.attach_existing("a", 80, 24).await.err().unwrap();
+        assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof);
+        assert_eq!(
+            error.to_string(),
+            "The computer disconnected before sending a complete reply."
+        );
+        endpoint.attach_existing("a", 80, 24).await
+    };
+    let (_, attached) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(daemon, client) })
+        .await
+        .expect("fallback never sent Capture and Attach");
     let mut attached = attached.unwrap();
     assert_eq!(attached.resize_token.as_deref(), Some("t"));
     let mut frame = String::new();
@@ -309,4 +353,59 @@ async fn attach_existing_falls_back_to_live_checked_attach_on_older_cores() {
     assert_eq!(gone.err().unwrap().to_string(), "Session is no longer live");
     let more = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
     assert!(more.is_err(), "sent another request after the live check failed");
+}
+
+#[tokio::test]
+async fn conversation_streams_frames() {
+    let (listener, endpoint) = server().await;
+    let daemon = async {
+        let mut peer = BufReader::new(listener.accept().await.unwrap().0);
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request, serde_json::json!({"method":"Conversation","args":{"id":"moomux:a"}}));
+        // The ok line and the first frames arrive in one packet: none may be lost.
+        peer.write_all(b"{\"result\":{\"ok\":true}}\n{\"reset\":true,\"more\":true,\"items\":[{\"id\":\"u:0\",\"kind\":\"text\"}]}\n{\"reset\":false,\"more\":false,\"items\":[]}\n")
+            .await.unwrap();
+    };
+    let client = async {
+        let mut chat = endpoint.conversation("moomux:a").await.unwrap();
+        let first = chat.next_frame().await.unwrap();
+        assert_eq!(first["reset"], true);
+        assert_eq!(first["items"][0]["id"], "u:0");
+        assert_eq!(chat.next_frame().await.unwrap()["reset"], false);
+        chat
+    };
+    let (_, mut chat) = tokio::join!(daemon, client);
+    let end = chat.next_frame().await.unwrap_err();
+    assert_eq!(end.kind(), std::io::ErrorKind::UnexpectedEof);
+}
+
+#[tokio::test]
+async fn conversation_reports_unknown_method() {
+    let (listener, endpoint) = server().await;
+    let daemon = async {
+        let mut peer = BufReader::new(listener.accept().await.unwrap().0);
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        peer.write_all(b"{\"err\":\"unknown method \\\"Conversation\\\"\"}\n").await.unwrap();
+    };
+    let (_, result) = tokio::join!(daemon, endpoint.conversation("moomux:a"));
+    let err = result.err().expect("an older core refuses Conversation");
+    assert_eq!(err.to_string(), "unknown method \"Conversation\"");
+}
+
+// A computer's LAN or public address must never get a connection, however the
+// platform routes it. Port 9 on a documentation address would hang if tried.
+#[tokio::test]
+async fn tcp_refuses_addresses_outside_the_tailnet() {
+    for host in ["192.0.2.1", "198.51.100.7", "2001:db8::1"] {
+        let endpoint = Endpoint::Tcp { host: host.into(), port: 9 };
+        let err = tokio::time::timeout(std::time::Duration::from_secs(1), endpoint.sessions())
+            .await
+            .expect("a non-tailnet address must fail at once")
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{host}");
+        assert!(err.to_string().contains("only connects through Tailscale"));
+    }
 }

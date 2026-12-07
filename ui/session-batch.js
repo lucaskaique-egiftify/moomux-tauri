@@ -1,6 +1,7 @@
 import { nextTick } from "vue";
 import { store } from "./store.js";
 import "./mac-batch.css";
+import { copyText } from "./clipboard.js";
 import { confirmInDialog } from "./pilot-confirmation.js";
 
 const cleanWorktree = "No changed files or unpushed commits";
@@ -12,11 +13,12 @@ const actions = {
   File: ["SetSessionFolder"], Park: ["KillTmux"], Delete: ["DeleteSession"],
 };
 const identity = s => JSON.stringify([s.id, s.project, s.created_at, s.worktree_path, s.tmux_session]);
+const phoneLabels = { File: "Folder", Park: "Kill tmux", Copy: "Copy Paths" };
 const live = state => ["working", "background", "needs-input", "done"].includes(state);
 
-export function installSessionBatch({ list, state, call, notice, hidePane, modeChanged, phone }) {
+export function installSessionBatch({ list, state, call, notice, alert, hidePane, modeChanged, phone }) {
   // The bar and both dialogs render from `view` (SessionBatch.vue): the bar in the sidebar, the dialogs under <body>.
-  const kinds = phone ? ["Delete"] : Object.keys(actions);
+  const kinds = phone ? ["File", "Pin", "Protect", "Archive", "Copy", "Park", "Delete"] : Object.keys(actions);
   const view = store.batch;
   const dialog = document.querySelector("dialog.mac-batch-confirm"), deleteShell = document.querySelector("dialog.batch-delete-shell");
   Object.assign(view.on, {
@@ -27,6 +29,7 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
     dialogCancel: event => { if (busy) event.preventDefault(); },
     dialogClose: () => { review = null; if (!document.querySelector("dialog[open]")) hidePane(false); refresh(); },
     toggle,
+    copy: () => copyPaths(),
   });
 
   const marked = new Map();
@@ -70,16 +73,18 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
     for (const row of list.querySelectorAll(".row[data-session-id]")) {
       row.setAttribute("aria-pressed", String(marked.has(row.dataset.sessionId)));
     }
+    view.menuDisabled = busy || !selection.length;
     view.buttons = kinds.map(kind => {
+      if (kind === "Copy") return { kind, label: phoneLabels.Copy, title: "", disabled: busy || !selection.some(s => s.worktree_path) };
       const [, flag, offLabel] = actions[kind];
       const protectedNames = kind === "Delete" ? selection.filter(s => s.protected).map(s => s.name) : [];
       const button = {
-        kind, label: flag && selection.length && selection.every(s => s[flag]) ? offLabel : kind,
+        kind, label: phoneLabels[kind] && phone ? phoneLabels[kind] : flag && selection.length && selection.every(s => s[flag]) ? offLabel : kind,
         title: protectedNames.length ? `Protected, will be skipped: ${protectedNames.join(", ")}` : "",
         disabled: busy || !selection.length || (kind === "Delete" && protectedNames.length === selection.length) ||
           (kind === "Park" && !selection.some(s => live(state().snapshot.views?.[s.id]?.state))),
       };
-      if (phone) {
+      if (phone && kind === "Delete") {
         const eligible = selection.length - protectedCount;
         button.label = `Delete (${eligible})`;
         button.disabled = busy || !eligible;
@@ -96,7 +101,7 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
 
   function invalidate(plan, message) {
     plan.invalid = message;
-    if (plan.kind === "Delete") plan.update?.({error: message, disabled: true});
+    if (plan.kind === "Delete" || plan.kind === "Park") plan.update?.({error: message, disabled: true});
     else { view.error = message; view.confirmDisabled = true; }
   }
   async function toggle() {
@@ -184,7 +189,10 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
   async function execute(plan) {
     if (busy || plan.invalid) return;
     busy = true;
-    if (dialog.open) view.confirmDisabled = view.cancelDisabled = true;
+    if (dialog.open) {
+      view.confirmDisabled = view.cancelDisabled = true;
+      view.confirmLabel = "Moving…";
+    }
     refresh();
     let completed = 0;
     try {
@@ -215,7 +223,8 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
         }
       }
       if (plan.kind === "Delete") marked.clear();
-      notice(failures.length ? `Couldn't delete ${failures.length} of ${plan.sessions.length}:\n${failures.join("\n")}`
+      if (failures.length) alert(`Couldn't delete ${failures.length} of ${plan.sessions.length}:\n${failures.join("\n")}`);
+      else notice(plan.kind === "Delete" ? `Deleted ${completed} ${completed === 1 ? "session" : "sessions"}.`
         : `${plan.kind}: ${completed} sessions processed.`);
       if (phone) {
         marked.clear();
@@ -225,34 +234,39 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
       if (dialog.open) dialog.close();
     } catch (e) {
       const message = `${plan.kind}: ${completed} of ${plan.sessions.length} processed. ${e.message || e}`;
-      if (plan.kind === "Delete" && deleteShell.open) {
+      if (["Delete", "Park"].includes(plan.kind) && deleteShell.open) {
         plan.invalid = message;
         throw Error(message);
       }
       if (dialog.open) invalidate(plan, message);
-      else notice(message);
-    } finally { busy = false; view.cancelDisabled = false; refresh(); }
+      else alert(message);
+    } finally {
+      busy = false;
+      view.cancelDisabled = false;
+      view.confirmLabel = "File";
+      refresh();
+    }
   }
   async function prepareDelete(plan, update) {
     const items = plan.sessions.map(s => ({label: `${s.project} · ${s.name}`, detail: "Checking…"}));
     const publish = changes => update({items: [...items], ...changes});
     plan.update = update;
-    publish({status: "Checking for uncommitted or unpushed work…", error: plan.invalid || ""});
+    const worktrees = `${plan.sessions.length} ${plan.sessions.length === 1 ? "worktree" : "worktrees"}`;
+    publish({status: `Checking for changed files and unpushed commits in ${worktrees}…`, error: plan.invalid || ""});
     try {
       for (const [index, session] of plan.sessions.entries()) {
         check(plan, session);
         const hazard = await inspect(session);
         if (review !== plan || !deleteShell.open) return;
         plan.hazards.set(session.id, hazard);
-        items[index] = {...items[index], detail: hazard === unchecked ? `⚠︎ ${hazard}` : hazard,
+        items[index] = {...items[index], detail: hazard === cleanWorktree ? "" : `⚠︎ ${hazard}`,
           warning: hazard !== cleanWorktree};
         publish();
       }
       plan.sessions.forEach(s => check(plan, s));
       const risky = items.filter(item => item.warning).length;
-      publish({disabled: !!plan.invalid, status: risky
-        ? `${risky} ${risky === 1 ? "session has" : "sessions have"} changes or could not be checked.`
-        : "Nothing uncommitted or unpushed."});
+      publish({disabled: !!plan.invalid, status: risky === 0 ? "Nothing uncommitted or unpushed."
+        : `⚠︎ ${risky} of them ${risky === 1 ? "has" : "have"} work that goes with it.`});
     } catch (e) {
       invalidate(plan, e.message);
       publish({items: items.map(item => item.detail === "Checking…"
@@ -268,26 +282,32 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
     if (!sessions.length) return;
     const [, flag] = actions[kind];
     const plan = {kind, sessions, on: flag && !sessions.every(s => s[flag])};
-    // Like Swift, Kill tmux asks nothing: the worktree stays and Attach brings it back.
-    if (flag || kind === "Park") return execute(plan);
+    // Kill tmux asks first everywhere, as owner-decided for parity; the worktree stays.
+    if (flag) return execute(plan);
     review = plan;
     const countLabel = `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"}`;
-    if (kind === "Delete") {
-      const skipped = targets().filter(s => s.protected).map(s => s.name);
-      const prompt = `Delete ${countLabel}?`;
-      let description = "Stops live tmux sessions, removes their worktrees, and deletes branches created by Moomux.";
-      if (skipped.length) description += `\n\nProtected sessions will stay: ${skipped.join(", ")}.`;
+    if (kind === "Delete" || kind === "Park") {
+      const deleting = kind === "Delete";
+      const skipped = deleting ? targets().filter(s => s.protected).map(s => s.name) : [];
+      const prompt = deleting ? `Delete ${countLabel}?` : `Kill tmux for ${sessions.length} selected ${sessions.length === 1 ? "session" : "sessions"}?`;
+      let description = deleting ? "Kills their tmux, removes their worktrees, and deletes the branches moomux made."
+        : "Their tmux sessions end. The worktrees and branches stay. Attach starts them again.";
+      if (skipped.length) description += skipped.length === 1 ? `\n\n“${skipped[0]}” is protected and stays.`
+        : `\n\n${skipped.length} protected sessions stay.`;
       const trigger = document.activeElement;
-      plan.hazards = new Map();
+      if (deleting) plan.hazards = new Map();
       deleteShell.setAttribute("aria-label", prompt);
       hidePane(true);
       deleteShell.showModal();
       try {
         await confirmInDialog(deleteShell, {title: prompt, description, trigger,
-          confirmLabel: `Delete ${countLabel}`, destructive: true, presentation: phone ? "mobile" : "desktop",
-          androidBack: !!phone, review: update => prepareDelete(plan, update),
+          confirmLabel: deleting ? sessions.length === 1 ? "Delete Session" : `Delete ${sessions.length} Sessions` : "Kill tmux",
+          destructive: true, presentation: phone ? "mobile" : "desktop",
+          androidBack: !!phone,
+          review: update => deleting ? prepareDelete(plan, update)
+            : update({items: sessions.map(s => ({label: `${s.project} · ${s.name}`})), disabled: false}),
           onConfirm: () => execute(plan)});
-      } catch (e) { notice(String(e.message || e)); }
+      } catch (e) { alert(String(e.message || e)); }
       finally {
         if (deleteShell.open) deleteShell.close();
         review = null;
@@ -308,6 +328,13 @@ export function installSessionBatch({ list, state, call, notice, hidePane, modeC
     hidePane(true);
     dialog.showModal();
     refresh();
+  }
+  async function copyPaths() {
+    const paths = targets().map(s => s.worktree_path).filter(Boolean);
+    try {
+      await copyText(paths.join("\n"));
+      notice(`Copied ${paths.length} ${paths.length === 1 ? "path" : "paths"}.`);
+    } catch (e) { alert(`Couldn't copy paths. ${e.message || e}`); }
   }
   refresh();
   const shortcuts = { archive: "Archive", kill: "Park", delete: "Delete" };

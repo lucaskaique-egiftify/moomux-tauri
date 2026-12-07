@@ -1,24 +1,76 @@
 # Contributing
 
+## Platform support
+
+Every change and new feature must support Mac, iPhone, Android, Windows, and
+Ubuntu by default, including platforms with preview builds. Use as much shared
+code as possible:
+
+- Shared behavior goes in the web UI (`ui/`) or in Rust that compiles for every
+  target. Branch on the platform (see the flags in
+  [docs/platform-parity.md](docs/platform-parity.md#how-the-platform-is-chosen))
+  only for what a platform really does differently.
+- Native code stays thin: it reaches a platform API and hands the result back to
+  shared code. When two platforms need the same native logic, share one
+  implementation (for example `refresh_ledger.rs`, the notification rules for
+  both phones) rather than copying it.
+- A per-platform copy of shared logic is a bug. Fold it into one place when you
+  touch it, or record it on the parity page.
+
+Use platform-specific controls or integrations where needed. Verify the affected behavior across the supported platforms. Use browser
+tests for shared UI and platform-specific branches, and native checks when the
+behavior depends on a native API or WebView.
+
+Limit a change to fewer platforms only if the request explicitly scopes it that
+way or the behavior depends on a capability that has no equivalent on another
+platform. Document which platforms are excluded and why in the change
+description, and update [docs/platform-parity.md](docs/platform-parity.md) if the
+change introduces or closes a parity gap.
+
+### Mac, iPhone and Android parity
+
+These three stay at full parity, and the request scoping above does not apply to
+them. A user-facing feature or fix lands on all three in one change. The only
+exception is a capability a platform lacks, which the parity page marks **Native**.
+
+Each of the three needs its own regression test for the change:
+
+- A browser test with that platform's user agent (`Macintosh`, `iPhone`, `Android`)
+  for the shared UI and every platform branch.
+- A native check when the behavior depends on a native API, a WebView or a separate
+  process: a simulator or emulator script in `tests/` (for example
+  `tests/android_browser.py`, `tests/iphone_computers.py`, `tests/mac_smoke.py`).
+  Each script documents how to run it at the top. Run it before you open the pull
+  request, and say in the description that it passed.
+
+Windows and Ubuntu follow the Mac. Cover them in the same browser tests when the
+change reaches them. Otherwise, record the gap on the parity page with a plan. For the
+session browser, notifications, the tray and drag and drop, run the
+[device checks](docs/device-checks.md) in an Ubuntu VM and on a Windows runner.
+
 ## Build and test
 
 ```sh
 npm ci
 npm run build                                        # bundles ui/ into dist/
 cargo test -p moomux-client                          # RPC client and transport
-npm run test:ui    # builds dist, then the UI tests in headless Chrome, four files at a time
-swift test --package-path native/ghostty             # Mac Ghostty config (theme lookup)
+npm run test:ui    # builds dist, then runs four test files at a time with a shared headless Chrome
+swift test --package-path native/ghostty --configuration release   # tests and builds the Mac Ghostty library
 ```
 
 Run all four before you open a pull request. Tauri embeds `dist/` at compile time, so build
 the UI before `cargo check` or `cargo test` on the app crate. On a Mac, the app crate also
-needs the Ghostty library: run
-`swift build --package-path native/ghostty --configuration release --product MoomuxGhostty`
-first. The UI tests need Google Chrome,
-or Chromium through `CHROME_BIN`. CI also runs
-`RUSTFLAGS='-D warnings' cargo check --workspace --all-targets`. The README has the build
-commands for each platform. [docs/releasing.md](docs/releasing.md) covers signing, TestFlight
-and releases.
+needs the Ghostty library: run the release-mode Swift test above first. The UI tests need Google
+Chrome, or Chromium through `CHROME_BIN`. On macOS, CI builds the Rust tests with
+`RUSTFLAGS='-D warnings'` using `cargo test --workspace --all-targets` and
+`cargo test --workspace --doc`. CI runs the UI suite in three shards; `npm run test:ui`
+runs every test locally. CI assigns files using `tests/ui-shard-seconds.json`. When
+refreshing the estimates, use several successful CI runs and count nested cases only
+in the enclosing case's time. New files are discovered automatically and use a median
+estimate until timings are available.
+Windows and Ubuntu runs check all app targets with warnings denied.
+The README has the build commands for each platform.
+[docs/releasing.md](docs/releasing.md) covers signing, TestFlight and releases.
 
 Put new logic that can fail without anyone noticing under a test: protocol mapping, parsing,
 state that survives a reload. Trivial code needs none. Add a browser case for each new UI
@@ -28,7 +80,8 @@ Browser-test notes:
 
 - A test that reloads the page and expects `localStorage` to survive must open the app with
   `gotoStoredApp` (`tests/ui-browser.mjs`), not `appUrl`. On `file:` URLs storage persistence
-  depends on the browser, and those tests flake when files run in parallel.
+  depends on the browser, and those tests flake when files run in parallel. The suite serves
+  these pages over a shared loopback origin; each test page still has its own browser context.
 - Headless Chrome reports `navigator.webdriver`, so the app skips the WebGL renderer and xterm.js
   draws with the DOM. A test that needs WebGL sets `window.moomuxTestWebgl = true` first.
 

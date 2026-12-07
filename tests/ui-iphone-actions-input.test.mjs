@@ -93,11 +93,9 @@ for (const platform of ["iPhone", "Android"]) test(`${platform} Session Actions 
   const action = name => sheet.getByRole("button", { name, exact: true });
   await sheet.waitFor();
   assert.deepEqual(await sheet.getByRole("group", { name: "Terminal", exact: true }).getByRole("button").allTextContents(),
-    ["New Session", ...(platform === "iPhone" ? ["Browser"] : []), "Attach Files", "Details", "Detach from tmux"]);
+    ["New Session", "Browser", "Attach Files", "Details", "Detach from tmux"]);
   assert.ok(await sheet.getByRole("combobox", { name: "Text Size" }).isVisible());
-  const links = sheet.getByRole("group", { name: "Links" });
-  if (platform === "iPhone") assert.deepEqual(await links.getByRole("button").allTextContents(), ["Pull Request"]);
-  else assert.ok(await links.isHidden());
+  assert.deepEqual(await sheet.getByRole("group", { name: "Links" }).getByRole("button").allTextContents(), ["Pull Request"]);
   assert.equal(await action("Folder").getAttribute("aria-description"), "Current folder: None");
   await action("Folder").tap();
   assert.ok(await page.locator("#phone-folder-menu").getByRole("button", { name: "None", exact: true }).isDisabled());
@@ -106,13 +104,17 @@ for (const platform of ["iPhone", "Android"]) test(`${platform} Session Actions 
   await page.locator("#cancel-session-edit").tap();
 
   const confirmation = page.locator("#action-confirmation .pilot-confirm");
+  const stop = page.getByRole("dialog", { name: /^Kill tmux for / });
   await action("Protect from Deletion").tap();
   await action("Unprotect").waitFor();
   assert.ok(await action("Delete Session…").isDisabled());
   await action("Unprotect").tap();
   assert.ok(await action("Delete Session…").isEnabled());
   await action("Kill tmux").tap();
-  await confirmation.getByText(/Attach starts it again/).waitFor();
+  await stop.getByText(/Attach starts it again/).waitFor();
+  await stop.getByRole("button", { name: "Cancel" }).tap();
+  await action("Delete Session…").tap();
+  await confirmation.getByText(/2 changed files.*2 unpushed commits/).waitFor();
   await confirmation.getByRole("button", { name: "Cancel" }).tap();
   await action("Delete Session…").tap();
   await confirmation.getByText(/2 changed files.*2 unpushed commits/).waitFor();
@@ -139,7 +141,7 @@ for (const platform of ["iPhone", "Android"]) test(`${platform} Session Actions 
   assert.ok(await sheet.getByRole("group", { name: "Links" }).isHidden());
   await action("Delete Session…").tap();
   await confirmation.getByText(/1 unpushed commit\b/).waitFor();
-  await confirmation.getByRole("button", { name: "Delete", exact: true }).tap();
+  await confirmation.getByRole("button", { name: "Delete Session", exact: true }).tap();
   await sheet.waitFor({ state: "hidden" });
   assert.deepEqual((await page.evaluate(() => mutations)).slice(-2), [
     ["KillTmux", { id: "0" }],

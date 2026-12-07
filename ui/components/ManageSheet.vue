@@ -32,11 +32,11 @@
         <button id="pin" :disabled="mutating || ui.disabled.pin" @click="toggle('pin', 'SetSessionPinned', 'pinned')"><ManageIcon name="pin" /><span class="action-label">{{ flag("pinned") ? "Unpin" : "Pin to Top" }}</span></button>
         <button id="manage-protect" :hidden="!ui.terminal" :disabled="mutating || ui.disabled['manage-protect']" @click="toggle('manage-protect', 'SetSessionProtected', 'protected')"><ManageIcon name="manage-protect" /><span class="action-label">{{ flag("protected") ? "Unprotect" : "Protect from Deletion" }}</span></button>
         <button id="archive" :disabled="mutating || ui.disabled.archive" @click="toggle('archive', 'SetSessionArchived', 'archived')"><ManageIcon name="archive" /><span class="action-label">{{ flag("archived") ? "Unarchive" : "Archive" }}</span></button>
-        <button id="edit-session" :hidden="!f.sessionEdit" :disabled="mutating || ui.disabled['edit-session']" @click="editSession(false)"><ManageIcon name="edit-session" /><span class="action-label">{{ f.desktop ? "Edit Session…" : "Rename…" }}</span></button>
+        <button id="edit-session" :hidden="!f.sessionEdit" :disabled="mutating || ui.disabled['edit-session']" @click="editSession(false)"><ManageIcon name="edit-session" /><span class="action-label">Edit Session…</span></button>
         <button id="edit-tags" :hidden="!f.sessionEdit" :disabled="mutating || ui.disabled['edit-tags']" @click="editSession(true)"><ManageIcon name="edit-tags" /><span class="action-label">Tags…</span></button>
       </div>
       <div class="manage-card manage-destructive" role="group" aria-label="Stop or delete session">
-        <button id="park" :disabled="mutating || ui.disabled.park" @click="park"><ManageIcon name="park" /><span class="action-label">{{ ui.parkLabel }}</span></button>
+        <button id="park" :disabled="mutating || ui.disabled.park" :data-destructive="ui.terminal || managed?.state !== 'parked' ? '' : null" @click="park"><ManageIcon name="park" /><span class="action-label">{{ ui.parkLabel }}</span></button>
         <button id="delete" :disabled="mutating || ui.disabled.delete" @click="deleteClick"><ManageIcon name="delete" /><span class="action-label">Delete Session…</span></button>
       </div>
       <div class="manage-card" role="group" aria-label="More Tools">
@@ -50,7 +50,8 @@
   </div>
   <button data-close type="button" :disabled="mutating" @click="close">{{ ui.terminal ? "Done" : "Close" }}</button>
 </dialog>
-<dialog id="action-confirmation" ref="confirmation" class="mac-compact-dialog" aria-labelledby="action-title" aria-describedby="action-status" @cancel="onConfirmCancel">
+<dialog id="action-confirmation" ref="confirmation" class="mac-compact-dialog" aria-labelledby="action-title" aria-describedby="action-status" @cancel="onConfirmCancel"
+  @close="!document.querySelector('dialog[open]') && f.hideSurface(false)">
   <h2 id="action-title">{{ ask.title }}</h2><p id="action-status" role="status">{{ ask.status }}</p>
   <p class="error" role="alert">{{ ask.error }}</p>
   <div class="buttons"><button id="cancel-action" ref="cancelButton" autofocus :disabled="ask.cancelDisabled" @click="cancel">{{ ask.cancelLabel }}</button></div>
@@ -126,7 +127,7 @@ f.refreshManage = () => {
     refreshReviewActions();
     refreshTerminalActions();
   }
-  if (f.desktop && dialog.value.open && !mutating.value) {
+  if (dialog.value.open && !ui.terminal && !mutating.value) {
     const target = f.reviewTarget(managed.value.id);
     ui.disabled.delete = !target || !!target.protected;
   }
@@ -171,7 +172,7 @@ async function openManage() {
   ui.title = inTerminal ? "Session Actions" : session.name;
   liveSession.value = null;
   ui.parkLabel = inTerminal ? "Kill tmux" : session.state === "parked" ? "Start Session" : "Kill tmux";
-  Object.assign(ui.disabled, { delete: f.desktop ? !!session.protected : false, park: false });
+  Object.assign(ui.disabled, { delete: !!session.protected, park: false });
   for (const name of ["name", "folder", "ticket", "pr"]) edit[name] = session[name] || "";
   refreshReviewActions();
   ui.disabled.changes = !!(f.phoneGit && !f.phoneGit.available(session).changes);
@@ -228,8 +229,7 @@ function park() {
     return;
   }
   if (managed.value.state === "parked") return mutate(() => act("EnsureTmux"));
-  if (document.documentElement.classList.contains("ios") && !window.moomuxDesktop) return askAction("KillTmux");
-  return mutate(() => act("KillTmux"));
+  return askAction("KillTmux", managed.value);
 }
 function runGit(method, fallback) {
   if (!f.phoneGit) return mutate(fallback);
@@ -247,18 +247,19 @@ function deleteClick() {
 
 // Stop and delete ask first. The confirmation stays in a native dialog so desktop terminal input stays blocked.
 const sessionIdentity = session => JSON.stringify([session.project, session.created_at, session.worktree_path, session.tmux_session]);
-async function deleteWarning({ id, name }) {
-  const consequence = `This deletes ${name}, its worktree and branch.`;
+const unchecked = "Couldn’t check for changed files or unpushed commits. Uncommitted or unpushed work may be lost.";
+async function worktreeWarning({ id }) {
   try {
     const [status, summary] = await Promise.all(["WorktreeStatus", "ChangeSummary"].map(m => f.call(m, { id })));
-    const hazards = [];
-    if (!status.ok) hazards.push("Worktree status is unknown.");
-    if (status.dirty) hazards.push(`${summary.files || "Some"} changed file${summary.files === 1 ? "" : "s"}.`);
-    if (status.unpushed) hazards.push(`${summary.commits || "Some"} unpushed commit${summary.commits === 1 ? "" : "s"}.`);
-    return [...hazards, consequence].join(" ");
+    const risks = [];
+    if (status?.dirty || summary?.files > 0) risks.push(`${summary?.files || "Some"} changed file${summary?.files === 1 ? "" : "s"}`);
+    if (status?.unpushed || summary?.commits > 0) risks.push(`${summary?.commits || "Some"} unpushed commit${summary?.commits === 1 ? "" : "s"}`);
+    return [
+      risks.length ? `Work that will be lost: ${risks.join(" and ")}.` : "",
+      !status?.ok || !summary || summary.ok === false ? unchecked : "",
+    ].filter(Boolean).join(" ") || "No changed files or unpushed commits found.";
   } catch {
-    // Swift keeps Delete enabled and warns instead of blocking.
-    return `Couldn't check ${name}'s worktree for uncommitted or unpushed work. Anything not pushed is lost. ${consequence}`;
+    return unchecked;
   }
 }
 async function actionError(message) {
@@ -266,73 +267,72 @@ async function actionError(message) {
   await nextTick();
   cancelButton.value.focus({ preventScroll: true });
 }
-async function askAction(method, session = managed.value) {
+async function askAction(method, session) {
   const shell = confirmation.value;
   if (!session || shell.open || mutating.value || shell.classList.contains("pilot-confirming")) return;
   const remove = method === "DeleteSession";
-  if ((f.desktop || f.phoneGit) && remove && f.sessionById(session.id)?.protected) {
-    f.notice(`${session.name} is protected from deletion.`);
+  if (remove && f.sessionById(session.id)?.protected) {
+    f.alert(`${session.name} is protected from deletion.`);
     return;
   }
   const request = { method, id: session.id, name: session.name, identity: sessionIdentity(session) };
   requested = request;
-  const title = remove ? `Delete ${request.name}?` : `Stop ${request.name}'s agent?`;
-  const fromTerminalActions = dialog.value.open && ui.terminal;
-  const confirmLabel = remove ? (fromTerminalActions ? "Delete" : "Delete worktree and session") :
-    (fromTerminalActions ? "Kill tmux" : "Stop agent");
   const trigger = document.activeElement;
-  Object.assign(ask, { title: remove ? "Delete Session" : "Stop Agent", cancelLabel: "Cancel", cancelDisabled: false, error: "",
-    status: remove ? "Checking worktree status…" : "Opening confirmation…" });
-  shell.showModal();
-  const description = remove ? await deleteWarning(request) :
-    "Its tmux session ends. The worktree and branch stay." + (fromTerminalActions ? " Attach starts it again." : "");
+  Object.assign(ask, { title: remove ? "Delete Session" : "Kill tmux", cancelLabel: "Cancel", cancelDisabled: false, error: "",
+    status: "Opening confirmation…" });
+  f.show(shell);
   const current = () => requested === request && shell.open;
-  if (!current()) return;
-  ask.status = "Opening confirmation…";
+  let update, reply;
   try {
     const confirmed = await confirmInDialog(shell, {
-      title, description, confirmLabel, destructive: true, trigger, presentation: f.phoneGit ? "mobile" : "desktop",
+      title: remove ? `Delete “${request.name}”?` : `Kill tmux for ${request.name}?`,
+      description: remove
+        ? "This permanently removes the session, stops its tmux, and deletes its worktree and any branch Moomux created for it."
+        : "Its tmux session ends. The worktree and branch stay. Attach starts it again.",
+      confirmLabel: remove ? "Delete Session" : "Kill tmux", destructive: true, trigger,
+      presentation: f.phoneGit ? "mobile" : "desktop",
+      review(change) {
+        update = change;
+        if (!remove) return change({ disabled: false });
+        change({ status: "Checking for changed files and unpushed commits…", disabled: true });
+        worktreeWarning(request).then(text => { if (current()) change({ status: text, disabled: false }); });
+      },
+      async onConfirm() {
+        try { reply = await commitAction(request); }
+        catch (e) {
+          // The control disables Confirm after any failure. A failed call may be retried; a refusal may not.
+          if (e.retry) setTimeout(() => update?.({ disabled: false }));
+          throw e;
+        }
+      },
     });
     if (!current()) return;
     if (confirmed !== true) return shell.close();
-    await commitAction(request);
+    shell.close();
+    dialog.value.close();
+    if (remove) {
+      f.onDeleted?.(request.id);
+      f.notice(reply?.hint || `Deleted ${request.name}`);
+    }
   } catch (e) {
     if (current()) actionError(String(e));
   }
 }
 const cancel = () => { if (!mutating.value) confirmation.value.close(); };
 const onConfirmCancel = event => { if (mutating.value) event.preventDefault(); };
-async function commitAction({ method, id, name, identity }) {
-  if (mutating.value) return;
-  const current = f.selection();
-  // Delete acts on the session that was asked about, which a Mac row menu
-  // may not have selected. Other actions still follow the selection.
+async function commitAction({ method, id, identity }) {
   const del = method === "DeleteSession";
-  const target = del ? f.sessionById(id) : f.reviewTarget(id);
-  if ((f.desktop || f.phoneGit) && del && target?.protected) {
-    actionError("This session is protected from deletion.");
-    return;
-  }
-  if (!target || identity !== sessionIdentity(target) || (!del && current?.id !== id) ||
-      (method === "KillTmux" && current.state === "parked")) {
-    actionError("This session is no longer available for that action.");
-    return;
+  // The desktop row menu can act on an unselected session.
+  const target = del || f.desktop ? f.sessionById(id) : f.reviewTarget(id);
+  if (del && target?.protected) throw Error("This session is protected from deletion.");
+  if (!target || identity !== sessionIdentity(target) || (!del && !f.reviewLive(id))) {
+    throw Error("This session is no longer available for that action.");
   }
   mutating.value = true;
-  ask.cancelDisabled = true;
-  ask.status = del ? "Deleting session…" : "Stopping agent…";
-  try {
-    const result = await f.call(method, { id });
-    if (method === "DeleteSession") f.notice(result.hint || `Deleted ${name}`);
-    confirmation.value.close();
-    dialog.value.close();
-    if (method === "DeleteSession") f.onDeleted?.(id);
-  } catch (e) {
-    actionError(String(e));
-  } finally {
-    ask.cancelDisabled = false;
-    mutating.value = false;
-  }
+  try { return await f.call(method, { id }); }
+  catch (e) {
+    throw Object.assign(Error(`${del ? "Couldn’t delete the session" : "Couldn’t kill tmux"}: ${e.message || e}`), { retry: true });
+  } finally { mutating.value = false; }
 }
 
 Object.assign(f, { openManage, askAction });
@@ -347,7 +347,7 @@ onMounted(() => {
       if (!current || !f.reviewTarget(current.id) || button.disabled) return;
       button.disabled = true;
       try { await f.call(method, { id: current.id, on: !f.reviewTarget(current.id)[key] }); }
-      catch (e) { f.notice(String(e)); }
+      catch (e) { f.alert(String(e)); }
       finally { button.disabled = false; }
     };
   }

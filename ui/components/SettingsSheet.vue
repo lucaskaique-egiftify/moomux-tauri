@@ -5,9 +5,11 @@ import { appearanceSetting, setAppearance } from "../appearance.js";
 import { solidChrome } from "../chrome-pref.js";
 import { installSidebarResize } from "../mac-sidebar-resize.js";
 import { autofocusNewSession, mergeRightLinks, settingsHooks as hooks } from "../mac-settings.js";
-import { core, load, moveProject, projectNames, hiddenModelCount, saveTheme, saveVisibility, savePreference, syncCore } from "../mac-core-settings.js";
+import { core, load, hiddenModelCount, saveTheme, saveVisibility, savePreference, syncCore } from "../mac-core-settings.js";
 import { setFreeQuota, usageAdvice } from "../usage.js";
+import { maxDiffTextSize, minDiffTextSize, readDiffPreferences, writeDiffPreference } from "../desktop-diff-preferences.js";
 import PairCore from "./PairCore.vue";
+import ProjectList from "./ProjectList.vue";
 
 import { desktop, macDesktop, phoneClient, phoneListToolbar } from "../platform.js";
 const remember = (key, value) => localStorage.setItem(key, String(value));
@@ -63,17 +65,6 @@ function menuEmojiChanged(event) {
   hooks.updateWaitingMenuEmoji?.();
 }
 
-const projectFlags = name => {
-  const project = core.cfg.projects[name];
-  const flags = [project.kind === "plain" ? "plain" : project.no_worktree ? "no worktree" : "",
-    project.dangerous ? "⚠ dangerous" : ""].filter(Boolean);
-  return flags.length ? `  ${flags.join(" · ")}` : "";
-};
-const cannotMove = delta => {
-  const index = projectNames.value.indexOf(core.selectedProject);
-  return core.projectBusy || index < 0 || index + delta < 0 || index + delta >= projectNames.value.length;
-};
-
 // The Ghostty config lives behind a native bridge, present in the Mac app only.
 const bridge = window.webkit?.messageHandlers?.moomuxGhosttyPreferences;
 const ghostty = reactive({ shown: false, paths: [], ignored: [], issue: "" });
@@ -96,15 +87,28 @@ function openKeyboardSettings() {
     .catch(error => { keyboardStatus.value = String(error); });
 }
 
+// The Diff pane edits the same preferences the Changes window reads.
+const diff = reactive(readDiffPreferences());
+function setDiff(key, value) {
+  diff[key] = value;
+  writeDiffPreference(key, value);
+}
+
+// Tools: the diff tool wherever it can launch on a local worktree; MergeRight where its
+// handler is installed (the Mac, or the registered mergeright: handler). Set on every open.
+const toolsMerge = ref(false);
+
 function showCategory(id) {
   category.value = id;
   content.value.scrollTop = 0;
   if (id === "settings-terminal-pane") readGhostty();
+  if (id === "settings-diff-pane") Object.assign(diff, readDiffPreferences());
 }
 function openSheet() {
   previousFocus ||= document.activeElement;
   autofocus.value = autofocusNewSession();
   mergeRight.value = mergeRightLinks();
+  toolsMerge.value = !!hooks.updateWaitingMenuEmoji || !!hooks.mergeRightInstalled?.();
   store.pane?.hide(true);
   showCategory("settings-projects-pane");
   sheet.value.showModal();
@@ -150,30 +154,13 @@ onMounted(() => {
       <button type="button" aria-controls="settings-general-pane" :aria-current="category === 'settings-general-pane' ? 'true' : null" @click="showCategory('settings-general-pane')"><span aria-hidden="true">⚙︎</span>General</button>
       <button type="button" aria-controls="settings-appearance-pane" :aria-current="category === 'settings-appearance-pane' ? 'true' : null" @click="showCategory('settings-appearance-pane')"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m8 11 7-8c1-1 3 0 2 2l-7 8zM9 13c-1-2-4-2-4 1 0 1-1 2-3 2 3 2 8 1 7-3z"/></svg>Appearance</button>
       <button type="button" aria-controls="settings-terminal-pane" :aria-current="category === 'settings-terminal-pane' ? 'true' : null" @click="showCategory('settings-terminal-pane')"><svg aria-hidden="true" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="m5 7 3 3-3 3m5 0h4"/></svg>Terminal</button>
+      <button type="button" aria-controls="settings-diff-pane" :aria-current="category === 'settings-diff-pane' ? 'true' : null" @click="showCategory('settings-diff-pane')"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 2v7M1.5 5.5h7m3 8h7M2 16.5h6"/></svg>Diff</button>
     </nav>
     <div id="settings-content" ref="content">
     <p id="core-settings-status" role="status" :hidden="!core.status">{{ core.status }}</p>
     <button id="retry-core-settings" type="button" :hidden="!core.retry" @click="load()">Reload core settings</button>
     <section id="settings-projects-pane" aria-label="Projects" :hidden="category !== 'settings-projects-pane'">
-    <fieldset id="project-settings" aria-label="Projects on this core" :hidden="!core.cfg">
-      <div id="settings-project" role="radiogroup" aria-label="Project">
-        <label v-for="name in projectNames" :key="name">
-          <input v-model="core.selectedProject" type="radio" name="settings-project-choice" :value="name" :aria-label="name">
-          <span aria-hidden="true">{{ core.cfg.projects[name].emoji || core.projectEmoji[name] || "" }}</span>
-          <span>{{ name }}<small v-if="projectFlags(name)">{{ projectFlags(name) }}</small><small class="project-path">{{ core.cfg.projects[name].repo || "" }}</small></span>
-        </label>
-      </div>
-      <p class="empty-projects">No projects. Add a repository to get started.</p>
-      <div class="buttons">
-        <button id="project-add" type="button" aria-label="Add project…" :disabled="core.projectBusy" @click="core.projectMode = 'add'"><span aria-hidden="true">＋</span> Add</button>
-        <button id="project-edit" type="button" aria-label="Edit project…" :disabled="core.projectBusy || !core.selectedProject" @click="core.projectMode = 'edit'">Edit</button>
-        <button id="project-remove" type="button" aria-label="Remove project…" :disabled="core.projectBusy || !core.selectedProject" @click="core.projectMode = 'remove'">Remove</button>
-        <button id="project-up" type="button" aria-label="Move project up" title="Move project up" :disabled="cannotMove(-1)" @click="moveProject(-1)">↑</button>
-        <button id="project-down" type="button" aria-label="Move project down" title="Move project down" :disabled="cannotMove(1)" @click="moveProject(1)">↓</button>
-      </div>
-      <p id="project-status" role="status">{{ core.projectStatus }}</p>
-      <p>Removing a project only drops it from moomux’s config. Nothing on disk is touched, and its sessions have to be deleted first.</p>
-    </fieldset>
+    <ProjectList v-if="desktop" />
     </section>
     <section id="settings-general-pane" aria-label="General" :hidden="category !== 'settings-general-pane'">
     <PairCore :open="open" :connected="connected" />
@@ -203,13 +190,13 @@ onMounted(() => {
       <label v-if="!phoneClient"><input id="autofocus-new" v-model="autofocus" type="checkbox" aria-describedby="autofocus-help" @change="remember('autoFocusNewSession', $event.target.checked)"> Open New Sessions</label>
     </fieldset>
     <p class="settings-caption" id="autofocus-help">Off leaves the sidebar selection where it was.</p></div>
-    <div class="settings-section" id="desktop-tools-settings" :hidden="!macDesktop"><h3>Tools</h3>
+    <div class="settings-section" id="desktop-tools-settings" :hidden="!toolsMerge && !hooks.localDiffTool"><h3>Tools</h3>
     <fieldset aria-label="Tools">
       <label>Diff tool executable<input id="diff-tool-path" placeholder="None" spellcheck="false"></label>
       <label>Diff tool arguments (one per line)<textarea id="diff-tool-args" rows="2" spellcheck="false"></textarea></label>
       <p>Enter an absolute executable path or command name. The selected local worktree is passed as the final argument.</p>
-      <label v-if="!phoneClient"><input id="mergeright-links" v-model="mergeRight" type="checkbox" @change="remember('mergeRightLinks', $event.target.checked)"> Open PRs in MergeRight</label>
-      <p>Open GitHub pull requests and Asana task links from session details in MergeRight when installed.</p>
+      <label v-if="!phoneClient" :hidden="!toolsMerge"><input id="mergeright-links" v-model="mergeRight" type="checkbox" @change="remember('mergeRightLinks', $event.target.checked)"> Open PRs in MergeRight</label>
+      <p :hidden="!toolsMerge">Open GitHub pull requests and Asana task links from session details in MergeRight when installed.</p>
     </fieldset></div>
     <div v-if="macDesktop" class="settings-section"><h3>Keyboard</h3><fieldset aria-label="Keyboard"><div class="settings-row settings-row-actions">
       <button id="open-keyboard-settings" type="button" @click="openKeyboardSettings">Open Keyboard settings</button></div></fieldset>
@@ -229,7 +216,7 @@ onMounted(() => {
     </div>
     <div class="settings-section"><h3>Session List</h3>
       <fieldset aria-label="Session List">
-        <label class="settings-row" :hidden="!macDesktop">Font<select id="list-font-family" v-model="font" aria-label="Font" @change="remember('listFontFamily', $event.target.value)"><option value="">System</option><option v-for="name in families" :key="name" :value="name">{{ name }}</option></select></label>
+        <label class="settings-row" :hidden="!hooks.readFamilies">Font<select id="list-font-family" v-model="font" aria-label="Font" @change="remember('listFontFamily', $event.target.value)"><option value="">System</option><option v-for="name in families" :key="name" :value="name">{{ name }}</option></select></label>
         <div class="settings-row"><span>Text Size: <output id="list-font-size-value">{{ points }}</output> pt</span>
           <div class="settings-stepper" role="group" aria-label="Text size">
             <button type="button" aria-label="Increase text size" data-size-step="1" :disabled="points === 24" @click="step(1)">⌃</button>
@@ -281,6 +268,29 @@ onMounted(() => {
           <p id="ghostty-config-issue" class="ghostty-diagnostic" role="status" :hidden="!ghostty.issue">{{ ghostty.issue }}</p>
         </fieldset>
         <p class="settings-caption">The Ghostty renderer reads this file on this Mac, for colors and its other settings. When another computer is connected, xterm.js uses that computer’s file. Changes apply after restarting Moomux. Use a Nerd Font to display icons in prompts and status lines.</p>
+      </div>
+    </section>
+    <section id="settings-diff-pane" aria-label="Diff preferences" :hidden="category !== 'settings-diff-pane'">
+      <div class="settings-section"><h3>Layout</h3>
+        <fieldset aria-label="Diff layout">
+          <label class="settings-row">Layout<select id="settings-diff-layout" :value="diff.layout" @change="setDiff('layout', $event.target.value)">
+            <option value="unified">Unified</option><option value="split">Side by side</option>
+          </select></label>
+          <label class="settings-row">Wrap long lines<input id="settings-diff-wrap" type="checkbox" :checked="diff.wrap" @change="setDiff('wrap', $event.target.checked)"></label>
+        </fieldset>
+      </div>
+      <div class="settings-section"><h3>Text</h3>
+        <fieldset aria-label="Diff text">
+          <label class="settings-row">Font size <span class="settings-diff-size"><input id="settings-diff-size" type="range" step="1" aria-label="Diff font size" :min="minDiffTextSize" :max="maxDiffTextSize" :value="diff.codeSize" @input="setDiff('codeSize', Number($event.target.value))">
+            <output for="settings-diff-size" id="settings-diff-size-value">{{ diff.codeSize }} pt</output></span></label>
+          <pre id="settings-diff-sample" :class="{ 'diff-sample-plain': !diff.highlightsSyntax }" :style="{ fontSize: `${diff.codeSize}px` }"><code><span class="syntax-keyword">let</span> sample = <span class="syntax-string">"the quick brown fox"</span></code></pre>
+          <label class="settings-row">Syntax highlighting<input id="settings-diff-syntax" type="checkbox" :checked="diff.highlightsSyntax" @change="setDiff('highlightsSyntax', $event.target.checked)"></label>
+        </fieldset>
+      </div>
+      <div class="settings-section"><h3>Contents</h3>
+        <fieldset aria-label="Diff contents">
+          <label class="settings-row">Show whitespace-only changes<input id="settings-diff-whitespace" type="checkbox" :checked="!diff.hideWhitespace" @change="setDiff('hideWhitespace', !$event.target.checked)"></label>
+        </fieldset>
       </div>
     </section>
     </div>

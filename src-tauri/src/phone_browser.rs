@@ -1,7 +1,17 @@
-use crate::{phone_terminal_link::check_origin, tcp_address, ActiveComputer};
-use std::ffi::{c_char, c_void, CString};
+//! The session browser for dev servers on a computer: a sheet on the iPhone (phone_browser.m),
+//! a window on the Mac (mac_browser.m). Stores and the sweep are shared (browser_stores.m).
+use crate::session_browser::{computer_key, REFUSAL};
+use crate::tcp_address;
+#[cfg(target_os = "ios")]
+use crate::ActiveComputer;
+#[cfg(target_os = "ios")]
+use std::ffi::c_void;
+use std::ffi::{c_char, CString};
 
 extern "C" {
+    #[cfg(target_os = "macos")]
+    fn moomux_mac_browser(hostname: *const c_char, owner: *const c_char, url: *const c_char) -> bool;
+    #[cfg(target_os = "ios")]
     fn moomux_phone_browser(
         controller: *mut c_void,
         webview: *mut c_void,
@@ -13,17 +23,13 @@ extern "C" {
     fn moomux_sweep_browsers(computer: *const c_char, sessions: *const c_char);
 }
 
-fn computer_key(hostname: &str, ipc_port: u16) -> String {
-    format!("[{}]:{}", hostname.to_lowercase(), ipc_port)
-}
-
 #[tauri::command]
 pub async fn sweep_phone_browsers(
     window: tauri::WebviewWindow,
     host: String,
     sessions: Vec<String>,
 ) -> Result<(), String> {
-    check_origin(&window)?;
+    crate::require_main_window(&window, REFUSAL)?;
     let (hostname, port) = tcp_address(&host)?;
     let computer = CString::new(computer_key(&hostname, port)).map_err(|e| e.to_string())?;
     let sessions = CString::new(serde_json::to_vec(&sessions).map_err(|e| e.to_string())?)
@@ -35,19 +41,52 @@ pub async fn sweep_phone_browsers(
         .map_err(|e| e.to_string())
 }
 
+fn web_url(url: Option<String>) -> Result<Option<CString>, String> {
+    crate::session_browser::web_url(url)?
+        .map(|url| CString::new(url.as_str()))
+        .transpose()
+        .map_err(|e| e.to_string())
+}
+
+/// The Mac opens the browser only for a remote computer: a local dev server is on this Mac.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn mac_browser(
+    window: tauri::WebviewWindow,
+    instance: String,
+    url: Option<String>,
+) -> Result<(), String> {
+    crate::require_main_window(&window, REFUSAL)?;
+    let url = web_url(url)?;
+    let (hostname, ipc_port, session) = crate::session_browser::pane_computer(&window, &instance)?;
+    let owner = serde_json::to_string(&(computer_key(&hostname, ipc_port), &session)).map_err(|e| e.to_string())?;
+    let (hostname, owner) =
+        (CString::new(hostname).map_err(|e| e.to_string())?, CString::new(owner).map_err(|e| e.to_string())?);
+    let (sent, received) = tokio::sync::oneshot::channel();
+    window
+        .run_on_main_thread(move || {
+            let ok = unsafe {
+                moomux_mac_browser(hostname.as_ptr(), owner.as_ptr(), url.as_ref().map_or(std::ptr::null(), |u| u.as_ptr()))
+            };
+            let _ = sent.send(ok);
+        })
+        .map_err(|e| e.to_string())?;
+    if received.await.unwrap_or(false) {
+        Ok(())
+    } else {
+        Err("Unable to open the session browser.".into())
+    }
+}
+
+#[cfg(target_os = "ios")]
 #[tauri::command]
 pub async fn phone_browser(
     window: tauri::WebviewWindow,
     instance: String,
     url: Option<String>,
 ) -> Result<(), String> {
-    check_origin(&window)?;
-    let url = url
-        .map(|s| crate::web_url::web_url(&s).ok_or("Expected an HTTP or HTTPS URL."))
-        .transpose()?
-        .map(|url| CString::new(url.as_str()))
-        .transpose()
-        .map_err(|e| e.to_string())?;
+    crate::require_main_window(&window, REFUSAL)?;
+    let url = web_url(url)?;
     let handle = window.clone();
     let (sent, received) = tokio::sync::oneshot::channel();
     // Look up the opaque instance at presentation time; a delayed tap must
@@ -90,16 +129,4 @@ pub async fn phone_browser(
     received.await.map_err(|e| e.to_string())?
 }
 
-extern "C" {
-    fn moomux_open_external_url(url: *const c_char);
-}
 
-#[tauri::command]
-pub async fn open_external_url(window: tauri::WebviewWindow, url: String) -> Result<(), String> {
-    check_origin(&window)?;
-    let url = crate::web_url::web_url(&url).ok_or("Expected an HTTP or HTTPS URL.")?;
-    let url = CString::new(url.as_str()).map_err(|e| e.to_string())?;
-    window
-        .run_on_main_thread(move || unsafe { moomux_open_external_url(url.as_ptr()) })
-        .map_err(|e| e.to_string())
-}

@@ -2,11 +2,15 @@
 
     python3 tests/android_terminal.py --serial emulator-5584
     python3 tests/android_terminal.py --serial emulator-5584 --lifecycle
+    python3 tests/android_terminal.py --serial emulator-5584 --sticky-keyboard
 
-Requires adb, Tesseract, and an emulator with fresh app data. No real core
-is needed: 10.0.2.2 reaches the disposable listener on the host's loopback.
+Requires adb, Tesseract, and an emulator with no saved computers. Dismiss
+What's New before running. Enable the on-screen keyboard for the lifecycle
+and sticky-keyboard checks. The test pairs to the disposable listener through
+an adb reverse forwarding rule.
 """
 import argparse
+from contextlib import ExitStack
 import json
 from pathlib import Path
 import re
@@ -56,7 +60,7 @@ class Emulator:
             text = subprocess.check_output(
                 ["tesseract", screenshot, "stdout", "--psm", "6"], text=True, stderr=subprocess.DEVNULL
             )
-            if any(f">{marker}" in "".join(line.split()) for line in text.splitlines()):
+            if any(f">{marker}" in "".join(line.split()).replace("_", "") for line in text.splitlines()):
                 return
             if time.monotonic() >= deadline:
                 raise AssertionError(f"No visible echo at the prompt in {screenshot}; OCR: {text!r}")
@@ -80,16 +84,12 @@ def lifecycle(emulator, core, scratch):
         match = re.search(r"topResumedActivity=ActivityRecord\{[^}]+}", activities)
         return match[0] if match else ""
 
-    def ime(shown):
-        state = f"mInputShown={str(shown).lower()}".encode()
-        wait_state(state, lambda: emulator.run("shell", "dumpsys", "input_method"), lambda dump: state in dump)
-
     def grids():
         messages = [json.loads(line[4:]) for line in core.log.read_text().splitlines() if line.startswith("rpc:")]
         return [(m["args"]["cols"], m["args"]["rows"]) for m in messages
                 if m["method"] in ("Attach", "AttachExisting", "ResizeAttach")]
 
-    ime(True)
+    wait_for_keyboard(emulator, True)
     before = secrets.choice(WORDS)
     after = secrets.choice([word for word in WORDS if word != before])
     emulator.run("shell", "input", "text", before)
@@ -97,7 +97,7 @@ def lifecycle(emulator, core, scratch):
     emulator.verify_echo(before, scratch / "keyboard-shown.png")
     shown = grids()[-1]
     emulator.run("shell", "input", "keyevent", "KEYCODE_BACK")
-    ime(False)
+    wait_for_keyboard(emulator, False)
     # A keyboard may change the visual viewport without generating any resize
     # at all. Record that failure *after* checking the independent lifecycle path.
     emulator.verify_echo(before, scratch / "keyboard-hidden.png")
@@ -123,29 +123,54 @@ def lifecycle(emulator, core, scratch):
     assert shown[0] == hidden[0] and shown[1] < hidden[1], f"Expected fewer rows with keyboard shown: {evidence}"
 
 
+def wait_for_keyboard(emulator, shown):
+    state = f"mInputShown={str(shown).lower()}".encode()
+    wait_state(state, lambda: emulator.run("shell", "dumpsys", "input_method"), lambda dump: state in dump)
+
+
+def sticky_keyboard(emulator, core, scratch):
+    if b"mInputShown=true" not in emulator.run("shell", "dumpsys", "input_method"):
+        emulator.tap("Show Keyboard")
+    wait_for_keyboard(emulator, True)
+    emulator.run("shell", "input", "keyevent", "KEYCODE_BACK")
+    wait_for_keyboard(emulator, False)
+    emulator.tap("Ctrl")
+    wait_for_keyboard(emulator, True)
+    (scratch / "sticky-keyboard.png").write_bytes(emulator.run("exec-out", "screencap", "-p"))
+    emulator.run("shell", "input", "keyevent", "KEYCODE_C")
+    core.input("\x03")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--adb", default="adb")
-    parser.add_argument("--lifecycle", action="store_true", help="Verify Home/resume and Gboard viewport sizing")
+    check = parser.add_mutually_exclusive_group()
+    check.add_argument("--lifecycle", action="store_true", help="Verify Home/resume and Gboard viewport sizing")
+    check.add_argument("--sticky-keyboard", action="store_true", help="Verify sticky Ctrl reopens the software keyboard")
     args = parser.parse_args()
     if not re.fullmatch(r"emulator-\d+", args.serial):
         parser.error("Use a disposable emulator serial")
     emulator = Emulator(args.adb, args.serial)
     scratch = Path(".build/android-lifecycle") if args.lifecycle else SCRATCH
     scratch.mkdir(parents=True, exist_ok=True)
-    with fixture("127.0.0.1", "core", scratch, port=0) as core:
+    with fixture("127.0.0.1", "core", scratch, port=0, drop_capture=True) as core, ExitStack() as cleanup:
         port = re.search(r"^port:(\d+)$", core.log.read_text(), re.MULTILINE)[1]
-        endpoint = f"10.0.2.2:{port}"
-        emulator.run("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
-        emulator.tap("host")
-        emulator.run("shell", "input", "text", endpoint)
-        emulator.tap("Save computer")
+        endpoint = f"127.0.0.1:{port}"
+        emulator.run("reverse", f"tcp:{port}", f"tcp:{port}")
+        cleanup.callback(emulator.run, "reverse", "--remove", f"tcp:{port}")
+        link = f"moomux://connect?host=127.0.0.1&port={port}"
+        emulator.run("shell", f"am start -W -a android.intent.action.VIEW -d '{link}' -p {PACKAGE}")
+        emulator.tap("Connect")
         emulator.tap("Compare terminal renderers: needs-input")
         core.expect("session 0 attached", lambda lines: "attach:0" in lines)
         if args.lifecycle:
             lifecycle(emulator, core, scratch)
             print(f"PASS: Android lifecycle and keyboard sizing; see {scratch}/lifecycle.json")
+            return
+        if args.sticky_keyboard:
+            sticky_keyboard(emulator, core, scratch)
+            print(f"PASS: Sticky Ctrl reopened the keyboard and sent Ctrl+C; see {scratch}/sticky-keyboard.png")
             return
         (scratch / "attached.png").write_bytes(emulator.run("exec-out", "screencap", "-p"))
         marker = "".join(secrets.choice(WORDS) for _ in range(3))

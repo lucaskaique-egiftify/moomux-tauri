@@ -142,6 +142,13 @@ export function terminalSnippets() {
   };
 }
 
+// Shared by the key bar menu and the desktop row menu.
+export function insertSnippet(terminal, { textForAgent, submit }, agent) {
+  terminal.paste(textForAgent(agent));
+  if (submit) terminal.input("\r", true);
+  terminal.focus();
+}
+
 // The trigger and the menu are TerminalKeys.vue's; `ui.menu` is what the menu shows and `keys` its mounted elements.
 export function installSnippets(keys, terminal, getAgent, options, ui) {
   // The terminal accessory keeps its input focused while showing choices.
@@ -164,11 +171,9 @@ export function installSnippets(keys, terminal, getAgent, options, ui) {
       if (ui.menu.open) { hide(); terminal.focus(); return; }
       const { choices, edit } = terminalSnippets();
       const agent = getAgent();
-      ui.menu.items = [...choices.map(({ title, textForAgent, submit }) => ({ label: title(agent), run() {
+      ui.menu.items = [...choices.map(choice => ({ label: choice.title(agent), run() {
         hide();
-        terminal.paste(textForAgent(agent));
-        if (submit) terminal.input("\r", true);
-        terminal.focus();
+        insertSnippet(terminal, choice, agent);
       } })), { label: "Edit Snippets…", run() { hide(); closeEditor = edit(terminal); } }];
       ui.menu.anchor = `${trigger.getBoundingClientRect().left - keys.menu.parentElement.getBoundingClientRect().left}px`;
       ui.menu.open = true;

@@ -2,8 +2,11 @@
 import DrawerGrabber from "../components/DrawerGrabber.vue";
 import { onBeforeUnmount, ref } from "vue";
 
-const { getPane } = defineProps({ getPane: { type: Function, required: true } });
+const { getPane, terminalContainer } = defineProps({ getPane: { type: Function, required: true }, terminalContainer: Function });
 const dialog = ref(null);
+const output = ref(null);
+// The toast sits in the live terminal on a phone, so it moves with the terminal; elsewhere it stays in place.
+const container = ref(null);
 const historyOpen = ref(false);
 const toast = ref("");
 const nativeNotice = ref(false);
@@ -17,25 +20,77 @@ try {
     typeof entry.message === "string" && Number.isFinite(Date.parse(entry.time))).slice(0, limit);
 } catch { /* History still works for the current page if storage is unavailable. */ }
 
-let timeout, noticePane;
+const swipeDistance = 44;
+let timeout, noticePane, noticeID = 0;
+let drag, wheelX = 0, lastWheel = -Infinity;
 function syncPane() {
+  const next = terminalContainer?.() ?? null;
+  if (next !== container.value) {
+    resetDrag();
+    container.value = next;
+  }
   nativeNotice.value = !!noticePane?.showNotice && noticePane === getPane();
 }
+function resetDrag() {
+  const pointer = drag?.id;
+  drag = null;
+  const el = output.value;
+  if (!el) return;
+  el.style.removeProperty("transform");
+  if (pointer !== undefined && el.hasPointerCapture(pointer)) el.releasePointerCapture(pointer);
+}
 function hideToast() {
+  clearTimeout(timeout);
+  resetDrag();
+  wheelX = 0;
+  lastWheel = -Infinity;
   toast.value = "";
   noticePane?.showNotice?.("");
   noticePane = null;
   syncPane();
 }
+function dismissNative(source, id) {
+  if (toast.value && source === noticePane && source === getPane() && id === noticeID) hideToast();
+}
+function down(event) {
+  if (drag || !event.isPrimary || event.button !== 0) return;
+  drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  output.value.setPointerCapture(event.pointerId);
+}
+function move(event) {
+  if (drag?.id !== event.pointerId) return;
+  const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+  output.value.style.transform = Math.abs(dx) > Math.abs(dy) ? `translateX(${dx}px)` : "";
+}
+function up(event) {
+  if (drag?.id !== event.pointerId) return;
+  const dx = Math.abs(event.clientX - drag.x), dy = Math.abs(event.clientY - drag.y);
+  if (dx >= swipeDistance && dx > dy) hideToast();
+  else resetDrag();
+}
+function cancelDrag(event) {
+  if (drag?.id === event.pointerId) resetDrag();
+}
+function wheel(event) {
+  if (event.ctrlKey || event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) {
+    wheelX = 0;
+    return;
+  }
+  event.preventDefault();
+  if (event.timeStamp - lastWheel > 150) wheelX = 0;
+  lastWheel = event.timeStamp;
+  wheelX += event.deltaX;
+  if (Math.abs(wheelX) >= swipeDistance) hideToast();
+}
 function show(message, { pending = false } = {}) {
-  clearTimeout(timeout);
   hideToast();
   if (!message) return;
   message = String(message);
-  toast.value = message;
   noticePane = getPane();
-  noticePane?.showNotice?.(message);
   syncPane();
+  toast.value = message;
+  noticeID++;
+  noticePane?.showNotice?.(message, noticeID, output.value);
   if (pending) return;
   history.value.unshift({ time: new Date().toISOString(), message });
   if (history.value.length > limit) history.value.pop();
@@ -64,11 +119,15 @@ onBeforeUnmount(() => {
     close();
   }
 });
-defineExpose({ show, open, syncPane });
+defineExpose({ show, open, syncPane, dismissNative });
 </script>
 
 <template>
-  <output id="notice" role="status" :hidden="!toast" :data-native-notice="nativeNotice ? '' : null">{{ toast }}</output>
+  <Teleport :to="container" :disabled="!container">
+    <output id="notice" ref="output" role="status" :hidden="!toast" :data-native-notice="nativeNotice ? '' : null"
+      @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="cancelDrag" @lostpointercapture="cancelDrag"
+      @wheel="wheel">{{ toast }}</output>
+  </Teleport>
   <dialog id="notice-history" ref="dialog" class="mac-compact-dialog" aria-labelledby="notice-history-title" @close="close">
     <DrawerGrabber />
     <h2 id="notice-history-title">Recent Messages</h2>

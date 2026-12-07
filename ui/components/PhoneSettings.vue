@@ -6,18 +6,27 @@ import { agentLabel } from "../labels.js";
 import { appearanceSetting, setAppearance } from "../appearance.js";
 import { solidChrome } from "../chrome-pref.js";
 import { phoneUsesGhostty, ghosttyPreference } from "../phone-settings.js";
+import { settingsHooks as hooks } from "../mac-settings.js";
+import { showProjectConfig } from "../mac-core-settings.js";
+import { applyPalette } from "../session-state.js";
+import { openCodeModelIds, readOpenCodeCatalog } from "../model-catalog.js";
+import ProjectList from "./ProjectList.vue";
 
 const sheet = ref(null);
 const body = ref(null);
 const backButton = ref(null);
 const agentsPage = ref(null);
 
-const page = ref("root"); // "root", "agents" or "models"
+const page = ref("root"); // "root", "agents", "models" or "projects"
 const message = ref("");
 const retryShown = ref(false);
 const busy = ref(true); // shared controls wait for the computer's answer
 const sendFirst = ref(false);
 const terminalPane = ref(false);
+const sortRecent = ref(false);
+const themes = ref(["default"]);
+const theme = ref("default");
+let coreAppearance = "";
 const agentsView = shallowRef(null); // { agents, cfg }
 const modelsView = shallowRef(null); // { rows: [{ id, name, shown }], advice }
 const version = ref(0); // a fresh load recreates the rows, so a refused toggle snaps back
@@ -32,7 +41,7 @@ const ghostty = ref(phoneUsesGhostty());
 const computer = computed(() => store.computerName?.(store.activeComputer) || "the connected computer");
 const connected = computed(() => store.online && !store.switching);
 const title = computed(() => page.value === "root" ? "Settings"
-  : page.value === "agents" ? "Agents & Models" : `${agentLabel(selectedAgent.value)} Models`);
+  : page.value === "projects" ? "Projects" : page.value === "agents" ? "Agents & Models" : `${agentLabel(selectedAgent.value)} Models`);
 const selectedAgent = ref("");
 const backHidden = () => page.value === "root" || (fromUsage && page.value === "agents");
 const sharedAgents = computed(() => {
@@ -68,15 +77,9 @@ function setPage(next, agent) {
 async function showModels(agent, hidden, request) {
   let ids = agent?.models || [], advice = "";
   if (selectedAgent.value === "opencode") {
-    try {
-      const { opencode_catalog: catalog } = await call("OpenCodeModelCatalog");
-      if (!catalog) throw Error("No OpenCode catalog in the reply.");
-      ids = catalog.models || [];
-      if (catalog.status === "partial") advice = "Some OpenCode models couldn’t be discovered.";
-      if (catalog.status === "unavailable") advice = "The computer couldn’t discover OpenCode models.";
-      if (catalog.status === "complete" && !ids.length) advice = "No OpenCode models were found.";
-    } catch (error) { advice = `OpenCode model discovery unavailable: ${error}`; }
-    ids = [...new Set([...ids, ...hidden])].sort();
+    const catalog = await readOpenCodeCatalog(call);
+    ids = openCodeModelIds(catalog.models, hidden);
+    advice = catalog.status;
   }
   if (request !== generation) return;
   const rows = ids.filter(id => id !== "default").map(id => ({
@@ -84,6 +87,16 @@ async function showModels(agent, hidden, request) {
   }));
   if (!rows.length && !advice) advice = "No named models are available.";
   modelsView.value = { rows, advice };
+}
+// An older core may serve Config but not Themes. Keep its stored value.
+function showThemes(selected, request) {
+  themes.value = [...new Set(["default", selected])];
+  theme.value = selected;
+  hooks.readThemes().then(list => {
+    if (request !== generation) return;
+    themes.value = [...new Set([...(list.length ? list.map(t => t.name) : ["default"]), selected])];
+    applyPalette(list, selected);
+  });
 }
 async function load(warning = "", restore = "") {
   const request = ++generation;
@@ -99,13 +112,17 @@ async function load(warning = "", restore = "") {
     // Reopening while a mutation is in flight must read after it completes.
     if (write) await write.catch(() => {});
     if (request !== generation) return;
-    const [{ cfg }, table] = await Promise.all([
-      call("Config"), page.value === "root" ? null : call("AgentOptions"),
+    const [{ cfg, project_emoji }, table] = await Promise.all([
+      call("Config"), ["agents", "models"].includes(page.value) ? call("AgentOptions") : null,
     ]);
     if (request !== generation) return;
     if (!cfg) throw Error("No configuration in the core reply.");
     sendFirst.value = !!cfg.auto_submit_default;
     terminalPane.value = !cfg.no_terminal_pane;
+    sortRecent.value = !!cfg.sort_recent_first;
+    coreAppearance = cfg.appearance || "";
+    showThemes(cfg.theme || "default", request);
+    if (page.value === "projects") showProjectConfig(cfg, project_emoji || {});
     const agents = table?.agents || [];
     version.value++;
     if (page.value === "agents") agentsView.value = { agents, cfg };
@@ -143,6 +160,11 @@ async function openAgents() {
   await nextTick();
   backButton.value.focus();
 }
+async function openProjects() {
+  setPage("projects");
+  await nextTick();
+  backButton.value.focus();
+}
 async function openModels(agent) {
   setPage("models", agent);
   await nextTick();
@@ -150,8 +172,9 @@ async function openModels(agent) {
 }
 async function goBack() {
   if (page.value !== "models") {
+    const from = page.value;
     setPage("root");
-    document.getElementById("phone-agent-settings").focus();
+    document.getElementById(from === "projects" ? "phone-project-settings" : "phone-agent-settings").focus();
     return;
   }
   const agent = selectedAgent.value;
@@ -191,6 +214,7 @@ watch(connected, () => {
   <div class="phone-settings-body" ref="body">
     <section id="phone-settings-root" :hidden="page !== 'root'">
       <button id="phone-agent-settings" class="destination" @click="openAgents">Agents &amp; Models</button>
+      <button id="phone-project-settings" class="destination" @click="openProjects">Projects</button>
       <fieldset id="phone-new-defaults">
         <legend>New Sessions</legend>
         <label><input id="phone-autofocus-new" type="checkbox" v-model="autofocusNew" @change="device('autoFocusNewSession', autofocusNew)">Open New Sessions</label>
@@ -200,6 +224,17 @@ watch(connected, () => {
           @change="terminalPane = $event.target.checked; save('SetTerminalPane', { on: terminalPane }, 'Include a Terminal Pane')">Include a Terminal Pane</label>
       </fieldset>
       <p>Opening new sessions is a device preference. The prompt and terminal pane defaults are shared on <span class="settings-computer">{{ computer }}</span>.</p>
+      <fieldset id="phone-core-prefs">
+        <legend>Session List</legend>
+        <label><input id="phone-sort-recent" type="checkbox" :checked="sortRecent" :disabled="busy"
+          @change="sortRecent = $event.target.checked; save('SetSortRecentFirst', { on: sortRecent }, 'Sort Sessions by Last Opened')">Sort Sessions by Last Opened</label>
+      </fieldset>
+      <fieldset id="phone-theme-prefs">
+        <legend>Theme</legend>
+        <label><select id="phone-core-theme" aria-label="Theme" :value="theme" :disabled="busy"
+          @change="theme = $event.target.value; save('SetTheme', { theme, appearance: coreAppearance }, 'Theme')"><option v-for="name in themes" :key="name" :value="name">{{ name }}</option></select>Theme</label>
+      </fieldset>
+      <p>Sorting and theme are shared with every device connected to this computer.</p>
       <fieldset id="phone-device-prefs">
         <legend>This Device</legend>
         <label><input id="phone-list-emoji" type="checkbox" v-model="emoji" @change="setEmoji">Show Project Emoji</label>
@@ -216,7 +251,8 @@ watch(connected, () => {
       </fieldset>
       <button id="list-usage-settings" class="destination" type="button" @click="store.usageSettingsOpen = true">Usage Settings</button>
     </section>
-    <section id="phone-settings-agents" ref="agentsPage" :hidden="page === 'root'">
+    <section id="phone-settings-projects" :hidden="page !== 'projects'"><ProjectList v-if="page === 'projects'" phone /></section>
+    <section id="phone-settings-agents" ref="agentsPage" :hidden="page === 'root' || page === 'projects'">
       <template v-if="page === 'agents' && agentsView">
         <fieldset :key="version">
           <legend>Agents Shared on {{ computer }}</legend>

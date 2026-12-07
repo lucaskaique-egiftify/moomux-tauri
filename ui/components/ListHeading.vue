@@ -1,6 +1,6 @@
 <template>
   <Wrap :tag="wrapped && 'div'" :bind="{ class: 'folder-action-header', 'data-kind': desktop ? kind : undefined, onContextmenu: openMenu }">
-    <component :is="tag" :draggable="draggable ? String(macDesktop && list.online) : undefined" :data-drag-project="draggable ? name : undefined">
+    <component :is="tag" :draggable="draggable ? String(desktop && list.online) : undefined" :data-drag-project="draggable ? name : undefined">
       <button v-if="supportsLenses" class="list-disclosure" :data-fold-key="JSON.stringify([kind, project, name])" :aria-label="name"
         :aria-expanded="String(!folded)" :data-count="folded ? count : undefined"
         :aria-description="folded ? `${count} ${count === 1 ? 'session' : 'sessions'} hidden` : undefined"
@@ -26,7 +26,7 @@
 
 <script setup>
 import { computed } from "vue";
-import { desktop, macDesktop, phoneClient } from "../platform.js";
+import { desktop, phoneClient } from "../platform.js";
 import { store } from "../store.js";
 import { api } from "./FolderControls.vue";
 import Wrap from "./Wrap.js";

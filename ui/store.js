@@ -14,7 +14,6 @@ export const store = shallowReactive({
   pane: null,                                      // the attached terminal pane for `selected`
   showingPaneDetails: false,                       // the phone shows details over a live pane
   folderFirst: localStorage.getItem("folderFirst") === "true",
-  diff: null,                                      // forms.js asks the Changes sheet to show a Diff reply (see DiffSheet.vue)
   file: { back: "", title: "", status: "", content: "" }, // what the file sheet shows
   phoneSettings: null,                             // asks the phone Settings screen to open: "root" or "agents"
   phoneGhostty: false,                             // the phone has the native Ghostty renderer
@@ -26,7 +25,7 @@ export const store = shallowReactive({
   freeQuota: localStorage.getItem("showFreeQuota") === "true", // show quota left instead of used
   usageSettingsOpen: false,                        // asks the phone Usage Settings sheet to open (UsageSheets.vue)
   notes: reactive({ app: null, core: null, update: "" }), // release-note panels: { subject, releases, open } or null, plus the core update text
-  whatsNew: { data: undefined },                   // the Mac What's New sheet's input, replaced on every snapshot (MacNotesSheet.vue)
+  whatsNew: { version: undefined, releases: [] },  // the Mac What's New sheet's input (grouped core releases), replaced on every snapshot (MacNotesSheet.vue)
   appUpdate: null,                                 // { text, page } when a newer Mac app exists (app-update.js)
   aboutOpen: false,                                // asks the About sheet to open (AboutSheet.vue)
   sidebarCollapsed: false,                         // the Mac toolbar's sidebar toggle (mac-toolbar.js)
@@ -56,6 +55,6 @@ export const store = shallowReactive({
   launchParked: null,                              // app.js's launchParked(agent)
   // Select Sessions mode: written by session-batch.js, read by SessionBatch.vue and the Select toggle and Done button.
   batch: reactive({ active: false, disabled: true, busy: false, count: "", finishedDisabled: true, finishedTitle: "", buttons: [],
-    title: "", items: [], folders: [], folder: "", error: "", confirmDisabled: false, cancelDisabled: false, on: {} }),
+    title: "", items: [], folders: [], folder: "", error: "", confirmDisabled: false, confirmLabel: "File", menuDisabled: true, cancelDisabled: false, on: {} }),
   dispatch: null,                                  // sessionAction(method, args), set by app.js
 });

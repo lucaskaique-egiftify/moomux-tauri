@@ -1,6 +1,6 @@
 <template>
   <output v-if="ui.attach" role="status" :hidden="!ui.filesNote">{{ ui.filesNote }}</output>
-  <output v-if="ui.modifiers" :hidden="!ui.pasteNote">{{ ui.pasteNote }}</output>
+  <output v-if="ui.modifiers" class="keybar-feedback" :hidden="!ui.pasteNote">{{ ui.pasteNote }}</output>
   <div ref="bar" class="terminal-keybar" role="group" aria-label="Terminal keys">
     <template v-if="ui.modifiers">
       <div class="keybar-modifiers">

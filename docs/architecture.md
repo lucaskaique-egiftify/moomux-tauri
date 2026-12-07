@@ -17,8 +17,9 @@ ui/ (JS + Vue, Vite)  <->  Tauri 2 bridge (src-tauri)  <->  crates/moomux-client
   About page and diagram support to the bundle.
 - **Native adapters.** On Apple platforms, Objective-C and Swift cover menus,
   notifications, the status item, QR scanning, background refresh and the
-  Ghostty surface. On Android, `MainActivity.kt` covers the system bars and
-  appearance.
+  Ghostty surface. On Android, `MainActivity.kt` covers the system bars,
+  appearance, QR scanning and `moomux://` links, bridged to the page with
+  `WebViewCompat.addWebMessageListener` rather than Tauri commands.
 - **Tests.** `tests/ui-*.test.mjs` run the built UI in headless Chrome against a
   mock Tauri bridge. `tests/demo_core.py` is a fixture core.
 
@@ -51,10 +52,9 @@ covers terminal emulation there but ships no renderer.
 ## Attach behaviour
 
 - A local Mac row attaches directly to tmux through a PTY.
-- Remote and phone terminals stream through `Attach`.
-- Passive opens and reconnects use `AttachExisting`, which never revives a
-  parked session. Older cores lack it. With one, select the row and choose
-  **Attach terminal**, and choose it again after a disconnect.
+- Remote and phone terminals open and reconnect through `AttachExisting`,
+  which never revives a parked session. On cores that lack it, the client
+  checks that the session is live with `Capture` before falling back to `Attach`.
 - Resize happens in place when the core accepts the resize token. Otherwise the
   terminal keeps its size. Detach and attach again to refit it.
 

@@ -389,6 +389,7 @@ function onCancel(event) {
 async function submit() {
   if (!dialog.value.open || pending || uploading.value || remaining.value.length || !f.canCreate() || !fields.Project || !choice.value || tooLong.value) return;
   const req = request();
+  const sessionCreated = f.prepareSessionCreated(createFromPane);
   pending = true;
   dialog.value.close();
   if (createFromPane) f.hideSurface(false);
@@ -400,7 +401,7 @@ async function submit() {
       localStorage.removeItem(draftKey());
       if (f.phoneCreate) localStorage.removeItem(`${draftKey()}:project`);
     }
-    if (result.session.id) f.sessionCreated(result.session.id, result.hint, !createFromPane);
+    if (result.session.id) sessionCreated(result.session.id, result.hint);
     f.notice(result.hint || `Created ${result.session.name}`);
   } catch (e) {
     error.value = String(e);
@@ -451,7 +452,7 @@ async function openCreate(fromPane) {
     body.value.scrollTop = 0;
   } catch (e) {
     if (fromPane && manage.open) f.manageError(String(e));
-    else f.notice(String(e));
+    else f.alert(String(e));
   }
   finally { opening = false; }
 }

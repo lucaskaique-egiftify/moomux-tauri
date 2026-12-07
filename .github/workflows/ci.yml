@@ -1,5 +1,4 @@
-# Runs the Rust and UI tests on every pull request and every push to main.
-# The app links macOS frameworks, so it builds only on a macOS runner.
+# Run the native checks and browser shards in parallel on macOS.
 name: CI
 
 on:
@@ -16,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  native:
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -28,33 +27,99 @@ jobs:
           npm ci
           npm run build
 
-      # tauri.macos.conf.json bundles these release-build files, and tauri-build checks they exist.
-      - name: Build Ghostty
-        run: swift build --package-path native/ghostty --configuration release --product MoomuxGhostty
+      # Testing the release configuration also produces the dylib and resource bundle
+      # that tauri-build checks. No separate debug build of Ghostty is needed.
+      - name: Build and test Ghostty
+        run: swift test --package-path native/ghostty --configuration release
 
-      # The zero-warnings rule as an exit code. `cargo check` reports every warning without the
-      # cost of linking.
-      - name: Warnings are errors
-        env:
-          RUSTFLAGS: -D warnings
-        run: cargo check --workspace --all-targets
-
-      - name: Rust tests
-        run: cargo test -p moomux-client
-
-      - name: Swift tests
-        run: swift test --package-path native/ghostty
-
-      # The window-swipe tests start a private tmux server, and the runner image has no tmux.
+      # The app crate's tests include the phones' notification rules and the local tmux attach,
+      # which needs tmux; the runner image has none.
       - name: Install tmux
         run: brew install tmux
 
-      # tests/ui-browser.mjs drives the runner's installed Google Chrome (channel "chrome"),
-      # so there is no browser to download.
-      - name: UI tests
-        # About 9 minutes normally. A test file that never exits fails here instead of using up the job.
+      # Compile with warnings denied during the test build itself. `--all-targets` keeps the
+      # example/benchmark coverage of the old check, but excludes doctests.
+      - name: Rust tests
+        env:
+          RUSTFLAGS: -D warnings
+        run: |
+          cargo test --workspace --all-targets
+          cargo test --workspace --doc
+
+  ui-shard:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - run: npm ci
+
+      - name: Check shard dependencies
+        id: ui-dependencies
+        env:
+          MOOMUX_TEST_SHARD: ${{ matrix.shard }}/3
+        run: |
+          needs_tmux=$(node tests/ui-shards.mjs "$MOOMUX_TEST_SHARD")
+          echo "needs-tmux=$needs_tmux" >> "$GITHUB_OUTPUT"
+
+      # The window-swipe tests start a private tmux server, and the runner image has no tmux.
+      - name: Install tmux
+        if: steps.ui-dependencies.outputs.needs-tmux == 'true'
+        run: brew install tmux
+
+      - name: Build and test the UI
         timeout-minutes: 15
-        run: node --test --test-concurrency=4 tests/*.test.mjs
+        env:
+          MOOMUX_TEST_SHARD: ${{ matrix.shard }}/3
+        run: npm run test:ui
+
+  # Keep the single UI check for branch protection and require every shard.
+  ui:
+    if: ${{ always() }}
+    needs: ui-shard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          SHARDS_RESULT: ${{ needs.ui-shard.result }}
+        run: test "$SHARDS_RESULT" = success
+
+  # Windows and Ubuntu code sits behind cfg, so the macOS jobs never compile it. Check both
+  # here, warnings as errors, so a desktop change can't break the release builds unseen.
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The release's Ubuntu dependencies, plus fontconfig for the font list.
+      - name: Install Ubuntu build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake file pkg-config libwebkit2gtk-4.1-dev \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libfontconfig1-dev
+
+      # tauri embeds dist/ at compile time.
+      - name: Build the UI
+        shell: bash
+        run: |
+          npm ci
+          npm run build
+
+      - name: Warnings are errors
+        shell: bash
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo check -p moomux-tauri --all-targets
 
   # Nothing under 72 hours old gets in: a crate that Cargo.lock adds or changes, or an action
   # in a workflow. Actions must also be pinned to a commit SHA. See tools/dependency_age.sh.

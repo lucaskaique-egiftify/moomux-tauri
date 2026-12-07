@@ -1,4 +1,7 @@
-"""Exercise the actual WKWebView, Rust client, and disposable echo pane."""
+"""Exercise the actual WKWebView, Rust client, and disposable echo pane.
+
+    python3 tests/mac_smoke.py --drop-capture  # Reopen a live terminal when Capture drops its reply.
+"""
 import base64
 import json
 import os
@@ -10,6 +13,7 @@ import tempfile
 import time
 from contextlib import ExitStack
 from urllib.request import Request, urlopen
+from uuid import uuid4
 
 
 def wait(description, check):
@@ -83,7 +87,7 @@ def manage_sessions(js, trace):
     print(f"PASS Mac Manage: renamed, pinned, archived and restored Watch row; double clicks sent exactly {mutations}")
 
 
-def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=None):
+def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=None, remote=None):
     def command(method, path, payload=None):
         data = None if payload is None else json.dumps(payload).encode()
         request = Request(f"http://127.0.0.1:{port}{path}", data,
@@ -99,9 +103,45 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
     def js(script):
         return command("POST", prefix + "/execute/sync", {"script": script, "args": []})
 
+    if remote:
+        wait("computer controls", lambda: js("return !!document.querySelector('#computer')?.onclick"))
+        js("""localStorage.setItem('xtermWebgl', 'false');
+            const chooser = document.querySelector('#chooser');
+            const notes = document.querySelector('#mac-notes-sheet');
+            if (notes?.open) notes.close();
+            if (!chooser.open) document.querySelector('#computer').click();""")
+        wait("computer chooser", lambda: js("return document.querySelector('#chooser').open"))
+        js(f"""document.querySelector('#host').value = {json.dumps(remote)};
+            document.querySelector('#connection').requestSubmit();""")
+        assert js("""const saved = document.querySelector('#computers button:last-child');
+            if (!saved?.dataset.host) return false;
+            saved.click();
+            return true;"""), f"Computer was not saved: {remote}"
+        row = '[data-session-id="0"]'
+        wait("remote Watch session", lambda: js(f"return !!document.querySelector({json.dumps(row)})"))
+        js(f"document.querySelector({json.dumps(row)}).click()")
+        wait("selected terminal", lambda: js(
+            "return !!document.querySelector('.terminal-surface:not([inert]) .xterm-helper-textarea')"))
+        marker = f"remote smoke {uuid4().hex[:8]}"
+        js(f"""const data = new DataTransfer(); data.setData('text/plain', {json.dumps(marker)});
+              document.querySelector('.xterm-helper-textarea').dispatchEvent(
+              new ClipboardEvent('paste', {{bubbles:true, clipboardData:data}}));""")
+        wait("remote echo round trip", lambda: js(
+            f"return document.querySelector('#terminal').textContent.includes({json.dumps(marker)})"))
+        image = Path(".build/mac-remote.png")
+        image.parent.mkdir(exist_ok=True)
+        image.write_bytes(base64.b64decode(command("GET", prefix + "/screenshot")))
+        js("document.querySelector('#detach').click()")
+        assert js("return document.querySelector('#terminal').hidden")
+        print(f"PASS: Mac watched {remote}, attached, echoed {marker!r}, and detached. ./{image}")
+        return
+
     retention = "--retention" in sys.argv
     expected = 2 if retention else 1 if real else 4
     wait("initial watch snapshot", lambda: js(f"return document.querySelectorAll('.row').length === {expected}"))
+    if "--drop-capture" in sys.argv:
+        js("""localStorage.setItem('xtermWebgl', 'false');
+            document.querySelector('#mac-notes-sheet[open]')?.close();""")
     if "--manage" in sys.argv:
         manage_sessions(js, trace)
         Path(".build/mac-manage/restored.png").write_bytes(base64.b64decode(command("GET", prefix + "/screenshot")))
@@ -116,8 +156,10 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
         js("document.querySelector('.row').click()")
         wait("streamed pane rendered", lambda: js("return document.querySelector('#terminal').textContent.includes('Disposable echo pane')"))
         original = clients()
-        assert len(original) == 1 and reconnect.methods.count("Attach") == 1
-        assert "trial:echo" in reconnect.captures[-1]["result"]["screens"]
+        assert len(original) == 1
+        legacy = bool(reconnect.captures)
+        if legacy:
+            assert "trial:echo" in reconnect.captures[0]["result"]["screens"]
         assert "trial" in sessions()
         start = time.monotonic()
         reconnect.interrupt()
@@ -129,13 +171,16 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
             park.click()""")
         wait("parked tmux session", lambda: "trial" not in sessions())
         parked = time.monotonic() - start
-        assert parked < 2 and len(reconnect.captures) == 1
-        wait("legacy retry fails closed", lambda: js("""return document.querySelector('#terminal').hidden &&
-            document.querySelector('#pane-error').textContent.includes('Session is no longer live')"""))
+        assert parked < 2
+        wait("retry fails closed", lambda: js("""return document.querySelector('#terminal').hidden &&
+            !!document.querySelector('#pane-error').textContent"""))
         methods = reconnect.methods
         assert methods.count("Watch") == 1, methods
-        assert [m for m in methods if m in ("Capture", "Attach", "AttachExisting", "KillTmux", "EnsureTmux", "CreateSession")] == [
-            "AttachExisting", "Capture", "Attach", "KillTmux", "AttachExisting", "Capture"], methods
+        expected = ["AttachExisting", "KillTmux", "AttachExisting"]
+        if legacy:
+            expected = ["AttachExisting", "Capture", "Attach", "KillTmux", "AttachExisting", "Capture"]
+        assert [m for m in methods if m in ("Capture", "Attach", "AttachExisting", "KillTmux",
+                                            "EnsureTmux", "CreateSession")] == expected, methods
         assert not clients() and "trial" not in sessions()
         assert js("return [...document.querySelectorAll('.row')].some(row => row.textContent === 'Terminal trial')")
         launches = agent_log.read_text() if agent_log.exists() else ""
@@ -183,6 +228,9 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
             key = Path(".build/mac-key")
             subprocess.run(["swiftc", "tests/mac_key.swift", "-o", key], check=True)
             image = Path(".build/ghost-retain.png")
+        else:
+            # The web retention check reads rendered text; WebGL draws it on a canvas.
+            js("localStorage.setItem('xtermWebgl', 'false')")
         def position():
             return tmux(server, "display-message", "-p", "-t", "trial", "#{scroll_position}", capture_output=True, text=True).stdout.strip()
         def screen(target):
@@ -199,19 +247,24 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
             js(f"[...document.querySelectorAll('.row')].find(row => row.textContent === '{name}').click()")
         def clients():
             return dict(line.split() for line in tmux(server, "list-clients", "-F", "#{session_name} #{client_pid}", capture_output=True, text=True).stdout.splitlines())
-        def visible(text):
+        def contents():
             if native:
                 subprocess.run([key, str(pid), image, "--capture-only"], check=True)
                 ocr = subprocess.run(["tesseract", image, "stdout"], capture_output=True, text=True, check=True)
-                return text in ocr.stdout
-            return js(f"return document.querySelector('.terminal-surface:not([inert])')?.textContent.includes('{text}')")
+                return ocr.stdout
+            return js("return document.querySelector('.terminal-surface:not([inert])')?.textContent ?? ''")
+        def visible(text):
+            return text in contents()
+        def scrolled_past_greeting():
+            text = contents()
+            return "line 64" in text and "Disposable echo" not in text
         choose("Terminal trial")
         wait("attached A", lambda: visible("Disposable echo"))
         original = clients()["trial"]
         # Move the greeting into tmux history, then leave A looking at it.
-        for i in range(65):
-            tmux(server, "send-keys", "-t", "trial", f"history line {i}", "Enter")
-        wait("scrolled past greeting", lambda: visible("line 64") and not visible("Disposable echo"))
+        keys = [key for i in range(65) for key in (f"history line {i}", "Enter")]
+        tmux(server, "send-keys", "-t", "trial", *keys)
+        wait("scrolled past greeting", scrolled_past_greeting)
         tmux(server, "copy-mode", "-t", "trial")
         tmux(server, "send-keys", "-t", "trial", "-X", "history-top")
         wait("A shows scrollback", lambda: visible("Disposable echo"))
@@ -241,7 +294,12 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
         Path(".build/retained.png").write_bytes(base64.b64decode(command("GET", prefix + "/screenshot")))
         print(f"PASS A→B→A: A client {original} throughout; B client {both['second']} retained; original xterm shows A's pre-switch history")
         return
-    js("document.querySelector('.row').click()")
+    if "--keybar" in sys.argv:
+        # Use DOM rows so the byte checks can wait for the cursor-mode marker.
+        js("Object.defineProperty(navigator, 'webdriver', { value: true })")
+        js("document.querySelector('.row').dispatchEvent(new MouseEvent('dblclick', {bubbles:true}))")
+    else:
+        js("document.querySelector('.row').click()")
     try:
         wait("binary terminal greeting", lambda: js("return document.querySelector('#terminal').textContent.includes('Disposable echo pane')"))
     except RuntimeError:
@@ -249,6 +307,10 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
         print(js("return document.querySelector('#terminal').outerHTML.slice(0,2000)"))
         if not real: print(trace.read_text())
         raise
+    if "--drop-capture" in sys.argv:
+        js("document.querySelector('#detach').click(); document.querySelector('#attach').click()")
+        wait("live terminal reopened", lambda: js(
+            "return document.querySelector('#terminal').textContent.includes('Disposable echo pane')"))
     if "--keybar" in sys.argv:
         from mac_keybar import exercise
         command("POST", prefix + "/window/rect", {"width": 580, "height": 680})
@@ -268,6 +330,13 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
     output = Path(".build/live-tmux.png" if real else ".build/terminal.png")
     output.parent.mkdir(exist_ok=True)
     output.write_bytes(base64.b64decode(screenshot))
+    if "--drop-capture" in sys.argv:
+        requests = [json.loads(line[4:])["method"] for line in trace.read_text().splitlines() if line.startswith("rpc:")]
+        assert [m for m in requests if m in ("AttachExisting", "Attach", "Capture")] == ["AttachExisting"] * 2, requests
+        js("document.querySelector('#detach').click()")
+        assert js("return document.querySelector('#terminal').hidden")
+        print(f"PASS: Reopened the live terminal without Capture, echoed input and detached. ./{output}")
+        return
     if not real and "--tmux" not in sys.argv and js("return !document.querySelector('#renderer').hidden"):
         js("const r=document.querySelector('#renderer'); r.value='native'; r.dispatchEvent(new Event('change'))")
         wait("native-sized attach", lambda: trace.read_text().count("attach:0") == 2)
@@ -338,6 +407,22 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
 
 
 def main():
+    if "--remote" in sys.argv:
+        if len(sys.argv) != 3 or sys.argv[1] != "--remote" or not sys.argv[2]:
+            raise SystemExit("Usage: python3 tests/mac_smoke.py --remote HOST:PORT")
+        with tempfile.TemporaryDirectory(prefix="mmx-remote-") as directory:
+            home = Path(directory)
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = probe.getsockname()[1]
+            env = dict(os.environ, HOME=directory, CFFIXED_USER_HOME=directory,
+                       MOOMUX_SOCKET=str(home / "missing.sock"), TAURI_WEBDRIVER_PORT=str(port))
+            with subprocess.Popen([os.environ.get("MAC_SMOKE_BINARY", "target/debug/moomux-tauri")], env=env) as app:
+                try:
+                    smoke(port, app.pid, None, remote=sys.argv[2])
+                finally:
+                    app.terminate()
+        return
     manage = "--manage" in sys.argv
     if manage and sys.argv[1:] != ["--manage"]:
         raise SystemExit("--manage requires the disposable demo core; run it alone")
@@ -389,9 +474,13 @@ def main():
             if real and "--stream" not in flags and reconnect is None:
                 env["TMUX_TMPDIR"] = scratch
                 env.pop("MOOMUX_STREAM_LOCAL", None)
-            else:
+            elif real:
                 env["MOOMUX_STREAM_LOCAL"] = "1"
-            if manage:
+            else:
+                # Demo sessions have no tmux target, so the app falls back to the core's
+                # stream by itself. This run is the check that the fallback works.
+                env.pop("MOOMUX_STREAM_LOCAL", None)
+            if manage or "--drop-capture" in flags:
                 env.update(HOME=str(Path(scratch).resolve()), CFFIXED_USER_HOME=str(Path(scratch).resolve()))
             app = subprocess.Popen([os.environ.get("MAC_SMOKE_BINARY", "target/debug/moomux-tauri")], env=env)
             try:

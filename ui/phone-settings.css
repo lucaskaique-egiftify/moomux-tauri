@@ -135,3 +135,67 @@
   flex: none; width: auto; margin: 0; padding: 4px 0; border: 0; background: transparent;
   color: var(--settings-secondary, var(--muted)); font: inherit; text-align: end;
 }
+
+/* Projects page: the Mac's project list, restyled as grouped cells. Add and Remove stay hidden. */
+#phone-settings-projects { padding-top: 23px; font: -apple-system-body; font-size: 17px }
+#phone-settings #project-settings { margin: 0 }
+#phone-settings #settings-project { border-radius: 26px; overflow: hidden; background: var(--phone-cell) }
+#phone-settings #settings-project label { flex-direction: row; justify-content: flex-start; min-height: 52px; position: relative }
+#phone-settings #settings-project label + label::before {
+  content: ""; position: absolute; inset: 0 16px auto; border-top: 1px solid color-mix(in srgb, CanvasText 9%, transparent);
+}
+#phone-settings #settings-project input[type=radio] { width: 22px; height: 22px; margin: 0; accent-color: var(--phone-tint) }
+#phone-settings #settings-project label > span:nth-child(3) { display: grid; min-width: 0; overflow-wrap: anywhere }
+#phone-settings #settings-project .project-path { display: none }
+#phone-settings #project-settings .buttons { display: flex; gap: 8px; margin-top: 12px }
+#phone-settings #project-settings .buttons button { flex: 1; border-radius: 22px; background: var(--phone-cell) }
+#phone-settings #project-settings .buttons button:disabled { opacity: .45 }
+#phone-settings #project-settings > p:not(#project-status, .empty-projects) { display: none }
+#phone-settings #project-settings:has(#settings-project input) .empty-projects { display: none }
+
+.ios #project-sheet {
+  width: min(92vw, 28rem); box-sizing: border-box; padding: 16px; border: 0; border-radius: 28px;
+  background: var(--phone-grouped); color: CanvasText; font: -apple-system-body; font-size: 17px;
+}
+.ios #project-sheet::backdrop { background: #0003 }
+.ios #project-sheet h2 { margin: 0 0 12px; font-size: 1em; text-align: center }
+.ios #project-sheet #project-fields { display: grid; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0 }
+.ios #project-sheet .project-field-group { margin: 0; padding: 0; border: 0; border-radius: 22px; background: var(--phone-cell); overflow: hidden }
+.ios #project-sheet #project-fields label {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 6px 16px;
+}
+.ios #project-sheet #project-fields label + label { border-top: 1px solid color-mix(in srgb, CanvasText 9%, transparent) }
+.ios #project-sheet #project-fields input:not([type=checkbox]) {
+  flex: 1; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: end;
+}
+.ios #project-sheet #project-fields input:disabled { color: var(--muted) }
+.ios #project-sheet #project-fields summary { padding: 12px 16px; min-height: 24px }
+/* The repo path is a path on the computer, so a phone leaves it as it is. */
+.ios #project-sheet .project-path-row { display: none }
+.ios #project-sheet #project-message { margin: 8px 4px 0; color: var(--muted); font-size: .85em }
+.ios #project-sheet #project-message:empty { display: none }
+.ios #project-sheet .buttons { display: flex; gap: 8px; margin-top: 14px }
+.ios #project-sheet .buttons button { flex: 1; min-height: 44px; border: 0; border-radius: 22px; background: var(--phone-cell); color: var(--phone-tint); font: inherit }
+.ios #project-sheet .buttons #project-submit { background: var(--phone-tint); color: white; font-weight: 600 }
+.ios #project-sheet [hidden] { display: none }
+.ios #project-sheet #project-scripts { padding: 10px 16px }
+.ios #project-sheet #project-scripts h3 { margin: 0; font-size: 1em }
+.ios #project-sheet :is(.project-scripts-note, #project-script-status) { margin: 4px 0 8px; color: var(--muted); font-size: .8em }
+.ios #project-sheet #project-script-status:empty { display: none }
+.ios #project-sheet #project-script-list { margin: 0; padding: 0; list-style: none }
+.ios #project-sheet #project-script-list li {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; padding-bottom: 8px;
+  border-top: 1px solid color-mix(in srgb, CanvasText 9%, transparent);
+}
+.ios #project-sheet #project-script-list li > span { flex: 1; min-width: 0; overflow-wrap: anywhere }
+.ios #project-sheet #project-script-list li > small { order: 3; flex-basis: 100%; margin-top: -8px; color: var(--muted); font-size: .8em }
+.ios #project-sheet #project-scripts button {
+  min-height: 44px; border: 0; background: transparent; color: var(--phone-tint); font: inherit;
+}
+.ios #project-sheet #project-script-editor label { padding-inline: 0 }
+.ios #project-sheet #project-script-editor select { max-width: 75%; border: 0; background: transparent; color: inherit; font: inherit; text-align: end }
+.ios #project-sheet #project-script-editor textarea {
+  box-sizing: border-box; width: 100%; margin: 8px 0; padding: 8px; border: 0; border-radius: 12px;
+  background: var(--phone-grouped); color: inherit; font: 14px/1.4 ui-monospace, monospace;
+}
+.ios #project-sheet .project-script-actions { display: flex; justify-content: flex-end; gap: 12px }

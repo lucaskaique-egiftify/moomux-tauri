@@ -24,7 +24,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUpdated } from "vue";
+import { computed, onMounted, onUpdated, onBeforeUpdate } from "vue";
 import { store } from "../store.js";
 import ListHeading from "./ListHeading.vue";
 import SessionRow from "./SessionRow.vue";
@@ -46,7 +46,26 @@ const groups = computed(() => {
     return { ...group, blocks, key: unique(`${group.kind}\0${group.name}`) };
   });
 });
+// WebKit drops the scroll offset when rows change above the view. Keep the first visible row where it was on screen.
+let anchor;
+onBeforeUpdate(() => {
+  const nav = document.getElementById("sessions");
+  anchor = null;
+  if (!nav?.clientHeight) return;
+  const top = nav.getBoundingClientRect().top;
+  const el = [...nav.querySelectorAll("[data-session-id], [data-fold-key]")].find(e => e.getBoundingClientRect().bottom > top);
+  if (el) anchor = { key: el.dataset.sessionId ?? el.dataset.foldKey, offset: el.getBoundingClientRect().top - top, scroll: nav.scrollTop };
+});
+function restoreAnchor() {
+  const nav = document.getElementById("sessions");
+  if (!anchor || !nav?.clientHeight) return;
+  const { key, offset, scroll } = anchor;
+  anchor = null;
+  nav.scrollTop = scroll;
+  const same = [...nav.querySelectorAll("[data-session-id], [data-fold-key]")].find(e => (e.dataset.sessionId ?? e.dataset.foldKey) === key);
+  if (same) nav.scrollTop += same.getBoundingClientRect().top - nav.getBoundingClientRect().top - offset;
+}
 // Menus, batch selection and Mac commands find rows by DOM query, so they refresh after each render.
 onMounted(() => store.listRendered?.());
-onUpdated(() => store.listRendered?.());
+onUpdated(() => { restoreAnchor(); store.listRendered?.(); });
 </script>

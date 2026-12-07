@@ -5,23 +5,42 @@ function workspaceHasFocus() {
   const focus = document.activeElement;
   return !focus?.closest("input, textarea, select, #terminal, iframe") && !focus?.isContentEditable;
 }
+// A dialog can own native menu commands while it is the topmost one open.
+const dialogCommands = new WeakMap();
+export function registerDialogCommands(dialog, commands) {
+  dialogCommands.set(dialog, commands);
+}
+// DOM order is not top-layer order, so without focus inside a dialog only a lone
+// open dialog is known to be on top.
+function dialogOwner() {
+  const open = document.querySelectorAll("dialog[open]");
+  const top = document.activeElement?.closest("dialog[open]") ?? (open.length === 1 ? open[0] : null);
+  return top && dialogCommands.get(top);
+}
 export function sessionShortcutAllowed() {
   return !workspaceMenuOpen() && workspaceHasFocus();
 }
 
-export function installMacSessionCommands(getState, getPane, run, notice, workspaceActions) {
+// The inspector's Tags and Edit buttons, on every desktop.
+export function installInspectorCommands(getState, run, notice) {
   for (const command of ["tags", "edit"]) {
     document.getElementById(`inspector-${command}`).onclick = () => {
       const current = getState();
-      if (current?.actions[command]) run(command, current.id).catch(error => notice(String(error)));
+      if (current?.actions[command]) Promise.resolve(run(command, current.id)).catch(error => notice(String(error)));
     };
   }
+}
+
+export function installMacSessionCommands(getState, getPane, run, notice, workspaceActions) {
+  installInspectorCommands(getState, run, notice);
   const bridge = () => window.webkit?.messageHandlers?.moomuxSessionMenu;
   let published;
   let revision = 0, busy = false;
   const page = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
   const token = () => `${page}:${revision}`;
   function state() {
+    const owned = dialogOwner();
+    if (owned) return { actions: Object.fromEntries(Object.keys(owned).map(command => [command, true])) };
     if (busy || workspaceMenuOpen()) return { actions: {} };
     const current = getState();
     const pane = getPane();
@@ -70,6 +89,11 @@ export function installMacSessionCommands(getState, getPane, run, notice, worksp
       : current.actions;
     if (expected !== token() || !Object.hasOwn(actions, command)) return false;
     if (command === "merge") return true; // Native checks the installed handler again before opening.
+    const owned = !terminalInstance && dialogOwner();
+    if (owned) {
+      owned[command]();
+      return true;
+    }
     const value = actions[command];
     const id = command === "diff" ? value.id : terminalInstance ? current.terminal.id : current.id;
     busy = true;

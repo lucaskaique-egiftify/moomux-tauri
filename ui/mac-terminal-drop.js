@@ -26,6 +26,29 @@ export async function uploadDroppedFile(file, current, save, paste, { convert = 
   if (current()) paste(remoteDropText(result?.path, openCode));
 }
 
+// The picker twin of a drop: each chosen file goes through the same upload.
+export function pickAndUploadFiles(current, save, paste, notice, options) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.multiple = true;
+  input.hidden = true;
+  input.onchange = async () => {
+    const files = Array.from(input.files);
+    input.remove();
+    const errors = [];
+    for (const file of files) {
+      if (!current()) break;
+      try { await uploadDroppedFile(file, current, save, paste, options); }
+      catch (error) { errors.push(`${file.name}: ${error}`); }
+    }
+    // One alert at the end: an alert hides the pane and would drop the files still queued.
+    if (errors.length) notice(errors.join("; "));
+  };
+  input.oncancel = () => input.remove();
+  document.body.append(input);
+  input.click();
+}
+
 export function installMacTerminalDrop(surface, { remote, openCode, capture, focus, paste, save, notice }) {
   const bridge = window.webkit?.messageHandlers?.moomuxDropPaths;
   const localQuote = openCode ? openCodeQuote : quote;
@@ -100,12 +123,52 @@ export function installMacTerminalDrop(surface, { remote, openCode, capture, foc
           return;
         }
       }
+      const errors = [];
       for (const file of files) {
-        if (!current()) return;
+        if (!current()) break;
         try {
           await uploadDroppedFile(file, current, save, paste, {convert:remote, openCode});
-        } catch (error) { if (current()) notice(`${file.name}: ${error}`); }
+        } catch (error) { errors.push(`${file.name}: ${error}`); }
       }
+      if (errors.length) notice(errors.join("; "));
     }).catch(error => { if (current()) notice(String(error)); });
   });
+}
+
+// Ubuntu: the window's drag-drop event (src-tauri/tauri.linux.conf.json) carries real paths, and
+// WebKitGTK then sends the page no drop. A local core gets the paths typed quoted, as on the Mac.
+// A remote one gets each file uploaded, read through `upload.read` (linux_drop.rs).
+// `listen` is Tauri's event listener.
+export function installLocalPathDrop(surface, { openCode, capture, focus, paste, notice, listen, signal, upload }) {
+  const localQuote = openCode ? openCodeQuote : quote;
+  let pending = Promise.resolve();
+  const stop = listen("tauri://drag-drop", ({ payload }) => {
+    const { paths, position } = payload ?? {};
+    const x = (position?.x ?? 0) / devicePixelRatio, y = (position?.y ?? 0) / devicePixelRatio;
+    const current = capture();
+    if (!current() || !surface.contains(document.elementFromPoint(x, y))) return;
+    if (!Array.isArray(paths) || !paths.length) return;
+    if (paths.some(p => typeof p !== "string" || !p.startsWith("/") || controls.test(p))) {
+      notice("The dropped paths were not usable");
+      return;
+    }
+    focus();
+    if (!upload) {
+      paste(paths.map(localQuote).join(" "));
+      return;
+    }
+    pending = pending.then(async () => {
+      const errors = [];
+      for (const path of paths) {
+        if (!current()) break;
+        const name = path.split("/").at(-1);
+        try {
+          const file = new File([await upload.read(path)], name);
+          await uploadDroppedFile(file, current, upload.save, paste, { openCode });
+        } catch (error) { errors.push(`${name}: ${error}`); }
+      }
+      if (errors.length) notice(errors.join("; "));
+    });
+  });
+  signal.addEventListener("abort", () => stop.then(unlisten => unlisten(), () => {}), { once: true });
 }

@@ -26,6 +26,37 @@ pub struct CreateSession {
     pub dangerous: Option<bool>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChangeRequest {
+    Working,
+    Unpushed {
+        offset: usize,
+        head: Option<String>,
+        unpushed_base: Option<UnpushedBase>,
+    },
+    History {
+        offset: usize,
+        head: Option<String>,
+    },
+    Commit {
+        hash: String,
+    },
+    Context {
+        base: String,
+        revision: Option<String>,
+        path: String,
+        old_path: String,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", content = "hashes", rename_all = "snake_case")]
+pub enum UnpushedBase {
+    Upstream(String),
+    Remotes(Vec<String>),
+}
+
 /// Deliberately closed set: web content doesn't get a generic socket tunnel.
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "method", content = "args")]
@@ -55,6 +86,32 @@ pub enum Action {
     MoveProject {
         name: String,
         delta: i8,
+    },
+    RenameProject {
+        name: String,
+        new_name: String,
+    },
+    /// Setup scripts under the core's userscripts folder. An empty project
+    /// is the scope that runs for every project.
+    ListUserscripts {
+        project: String,
+    },
+    ReadUserscript {
+        project: String,
+        event: String,
+        name: String,
+    },
+    /// `data` is base64, like SaveFile's.
+    WriteUserscript {
+        project: String,
+        event: String,
+        name: String,
+        data: String,
+    },
+    DeleteUserscript {
+        project: String,
+        event: String,
+        name: String,
     },
     Themes,
     SetTheme {
@@ -171,6 +228,10 @@ pub enum Action {
     Diff {
         id: String,
     },
+    Changes {
+        id: String,
+        request: ChangeRequest,
+    },
     ReadFile {
         id: String,
         path: String,
@@ -183,6 +244,20 @@ pub enum Action {
         id: String,
         path: String,
         commit: String,
+    },
+    /// The chat's menu reader: the panes' screens, read without attaching.
+    Capture {
+        ids: Vec<String>,
+    },
+    /// The chat's composer: a message typed into Claude's input box.
+    SendPrompt {
+        id: String,
+        prompt: String,
+    },
+    /// The chat's menu buttons; the core allows only the keys a menu takes.
+    SendKeys {
+        id: String,
+        keys: Vec<String>,
     },
 }
 
@@ -212,10 +287,16 @@ impl Endpoint {
             return Ok(json!({"code":"not_git_repo"}));
         }
         let mut result: Value = reply.into_result()?;
-        if matches!(action, Action::Diff { .. })
-            && result["ok"] != false
-            && result["truncated"] != true
-        {
+        let parse_patch = match action {
+            Action::Diff { .. } => result["truncated"] != true,
+            // Changes truncates at file boundaries, so even a limited patch can be parsed.
+            Action::Changes {
+                request: ChangeRequest::Working | ChangeRequest::Commit { .. },
+                ..
+            } => result["hunkwork_files"].is_null(),
+            _ => false,
+        };
+        if parse_patch && result["ok"] != false {
             if let Some(patch) = result["patch"].as_str() {
                 let files = hunkwork::parse_git_diff(patch);
                 // Older cores may send unified hunks without Git file headers.
@@ -264,5 +345,46 @@ mod pairing_tests {
             remote.action(Action::Pair).await.unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
         );
+    }
+}
+
+#[cfg(test)]
+mod chat_tests {
+    use super::*;
+
+    /// The chat's composer, menu buttons and menu reader, as the webview
+    /// sends them and as they cross the wire.
+    #[test]
+    fn chat_actions_keep_their_wire_shape() {
+        for wire in [
+            json!({"method":"SendPrompt","args":{"id":"p:a","prompt":"fix it"}}),
+            json!({"method":"SendKeys","args":{"id":"p:a","keys":["2","Tab"]}}),
+            json!({"method":"Capture","args":{"ids":["p:a"]}}),
+        ] {
+            let action: Action = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(json!(action), wire);
+        }
+    }
+}
+
+#[cfg(test)]
+mod project_admin_tests {
+    use super::*;
+
+    #[test]
+    fn project_admin_actions_keep_their_wire_shape() {
+        let script = json!({"project":"p","event":"worktree-create","name":"seed.sh"});
+        let mut write = script.clone();
+        write["data"] = json!("IyEvYmluL3NoCg==");
+        for wire in [
+            json!({"method":"RenameProject","args":{"name":"p","new_name":"q"}}),
+            json!({"method":"ListUserscripts","args":{"project":""}}),
+            json!({"method":"ReadUserscript","args":script}),
+            json!({"method":"WriteUserscript","args":write}),
+            json!({"method":"DeleteUserscript","args":script}),
+        ] {
+            let action: Action = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(json!(action), wire);
+        }
     }
 }

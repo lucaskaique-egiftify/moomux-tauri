@@ -26,7 +26,7 @@ let macShown = [], coreShown = [];
 const hidePane = hidden => store.pane?.hide(hidden);
 
 function render(mac, core) {
-  groups.value = [["Mac", mac], ["Core", core]].filter(([, releases]) => releases.length)
+  groups.value = [["Moomux", mac], ["Core", core]].filter(([, releases]) => releases.length)
     .map(([name, releases]) => ({ name, releases }));
   if (!sheet.value.open) {
     hidePane(true);
@@ -75,14 +75,13 @@ onUnmounted(() => {
 });
 
 // Each snapshot replaces store.whatsNew, so present() also runs when the notes themselves did not change.
-watch(() => store.whatsNew, ({ data }) => {
+watch(() => store.whatsNew, ({ version: current, releases }) => {
   clearTimeout(timeout);
   ready = true;
-  const releases = releaseList(data);
-  const next = JSON.stringify([data?.version, releases]);
+  const next = JSON.stringify([current, releases]);
   if (next !== signature) {
     signature = next;
-    version = data?.version;
+    version = current;
     core = releases;
     if (historyMode && sheet.value.open) {
       takeUnseen(version, core, coreKey);

@@ -1,0 +1,35 @@
+# Each pull request's label picks its release-notes heading (.github/release.yml). Without one it
+# ships under "Other changes", so require exactly one (CONTRIBUTING.md).
+name: Release note label
+
+on:
+  pull_request:
+    types: [opened, reopened, labeled, unlabeled, synchronize]
+
+# `gh pr create --label` opens the pull request, then adds the label: a newer event's run
+# replaces the older one, so the check reflects the latest labels.
+concurrency:
+  group: release-note-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  pull-requests: read
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check for exactly one release-note label
+        # Read the labels now, not from the event: an "opened" event can predate the label.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          count=$(gh api "repos/$REPO/pulls/$NUMBER" \
+            --jq '[.labels[].name | select(IN("enhancement", "bug", "internal", "documentation"))] | length')
+          if [ "$count" -ne 1 ]; then
+            echo "::error::Add exactly one label: enhancement (New), bug (Fixed), internal or documentation (left out). See CONTRIBUTING.md."
+            exit 1
+          fi

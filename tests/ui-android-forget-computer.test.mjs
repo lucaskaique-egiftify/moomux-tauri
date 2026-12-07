@@ -16,6 +16,11 @@ test("Android forget confirms the specific endpoint once and ignores a replaced 
     localStorage.setItem(`computer-nickname:${active}`, "Studio");
     localStorage.setItem(`computer-nickname:${inactive}`, "Studio");
     window.fixtureCalls = [];
+    // Forgetting a computer also drops its in-app browser data, through MainActivity's bridge.
+    window.moomuxAndroidTerminalPreview = { postMessage(data) {
+      const { id } = JSON.parse(data);
+      queueMicrotask(() => this.onmessage({ data: JSON.stringify({ id }) }));
+    } };
     window.__TAURI__ = { core: { Channel: class {}, async invoke(command, args) {
       window.fixtureCalls.push(command);
       if (command === "watch") args.snapshots.onmessage({ sessions: [], views: {} });

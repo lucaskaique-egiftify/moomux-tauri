@@ -5,7 +5,7 @@
       @pointerdown="gripDown" @pointermove="gripMove" @pointerup="gripUp" @lostpointercapture="drag = null"
       @keydown="gripKey" @click="gripClick"></button>
     <button v-for="[key, label, icon] in keys" :key="key" :aria-label="label" :data-key="key"
-      @pointerdown="tileDown($event, key)" @pointerup="tileUp" @pointercancel="tileUp" @lostpointercapture="tileUp"
+      @pointerdown="tileDown($event, key)" @pointermove="tileMove" @pointerup="tileUp" @pointercancel="tileUp" @lostpointercapture="tileUp"
       @click="event => { if (event.detail === 0) press(key); }">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
         stroke-linecap="round" stroke-linejoin="round" v-html="icon"></svg>
@@ -92,8 +92,16 @@ function tileDown(event, key) {
   event.preventDefault();
   event.currentTarget.setPointerCapture(event.pointerId);
   keyPointer = event.pointerId;
-  if (key === "Enter" || key === "ClearLine") props.press(key);
-  else props.repeat(key);
+  props.repeat(key);
+}
+function tileMove(event) {
+  if (event.pointerId !== keyPointer) return;
+  const rect = event.currentTarget.getBoundingClientRect();
+  if (event.clientX < rect.left || event.clientX > rect.right ||
+      event.clientY < rect.top || event.clientY > rect.bottom) {
+    keyPointer = null;
+    props.stop();
+  }
 }
 function tileUp(event) {
   if (event.pointerId === keyPointer) { keyPointer = null; props.stop(); }

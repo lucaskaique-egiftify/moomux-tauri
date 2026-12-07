@@ -40,6 +40,7 @@ async function openChanges(t, result = {
           if (args.action.method === "Themes") return { themes: [] };
           if (args.action.method === "Config") return { cfg: { projects: { Tools: {} } } };
           if (["WorktreeStatus", "ChangeSummary"].includes(args.action.method)) return { ok: false };
+          if (args.action.method === "Changes") throw 'unknown method "Changes"';
           if (args.action.method === "Diff") return {
             ok: true, base: "main", ...window.diffResult,
           };
@@ -61,9 +62,20 @@ async function openChanges(t, result = {
   await button("Actions…").tap();
   await page.locator("#manage-sheet").getByRole("button", { name: "View Changes", exact: true }).tap();
   await page.locator("#diff-sheet[open]").waitFor();
+  await page.waitForFunction(() => !document.getElementById("diff-refresh").disabled);
   const files = page.locator("#diff-list [data-list-path] button[data-open-diff]");
   if (openPatch && await files.count()) await files.first().tap();
   return { page, button };
+}
+
+async function refreshLegacyDiff(page, result) {
+  const before = await page.evaluate(result => {
+    window.diffResult = result;
+    return calls.filter(call => call.method === "Diff").length;
+  }, result);
+  await page.getByRole("button", { name: "Refresh Changes", exact: true }).tap();
+  await page.waitForFunction(before => calls.filter(call => call.method === "Diff").length > before
+    && !document.getElementById("diff-refresh").disabled, before);
 }
 
 test("iPhone opens the ordered file list first, then the selected diff, Back and Done", async t => {
@@ -116,7 +128,7 @@ test("iPhone opens the ordered file list first, then the selected diff, Back and
   await button("Done").dispatchEvent("click"); // hidden on touch
   assert.ok(await page.locator("#diff-sheet").isHidden());
   assert.equal(await page.locator("#heading").innerText(),"Offline work");
-  assert.deepEqual((await actionTrace(page)).map(a=>a.method),["Config","Themes","Diff"]);
+  assert.deepEqual((await actionTrace(page)).map(a=>a.method),["Config","Themes","Changes","Diff"]);
 });
 
 test("iPhone Changes keeps a dotfile's leading punctuation in the reader", async t => {
@@ -221,8 +233,12 @@ test("Hunkwork file replies render hunks, binary and mode-only files while prese
   assert.equal(await change.locator(".patch .added .diff-code").innerText(), "const n = 2;");
   assert.equal(await change.locator(".patch .added .diff-number").last().textContent(), "7");
   assert.ok(await change.locator(".syntax-keyword").count() > 0);
+  await button("Back to changed files").tap();
+  await button("Show diff for gone.bin").tap();
   assert.ok(await page.getByText("Binary file.", {exact: true}).isVisible());
   assert.equal(await button("gone.bin").count(), 0);
+  await button("Previous file").tap();
+  await page.getByRole("region", { name: "Changes in flag" }).waitFor();
   assert.ok(await page.getByText("This file has no text changes.").isVisible());
   await page.getByText("Original Git patch").click();
   assert.equal(await page.locator("[data-original-patch] pre").innerText(), patch);
@@ -261,8 +277,10 @@ test("iPhone Markdown preview reads the renamed file at the pinned commit and re
   const diagrams = ["graph TD; A-->B", invalid, interactive, html].map(source => `\`\`\`mermaid\n${source}\n\`\`\``).join("\n\n");
   await reply(page, 1, "new.md", "# New\n\n<img src='https://fixture.invalid/raw'>\n\n![Diagram](https://fixture.invalid/image) [click](https://fixture.invalid/)\n\n" + diagrams);
   const preview = page.getByRole("dialog", { name: "new.md" });
+  await preview.getByRole("button", { name: "Before" }).tap();
   await preview.getByRole("heading", { name: "Original" }).waitFor();
   assert.equal(await preview.locator(".file-preview-markdown strong").textContent(), "bold");
+  await preview.getByRole("button", { name: "After" }).tap();
   const diagram = preview.getByRole("img", { name: "Mermaid diagram" });
   await diagram.waitFor({ timeout: 10000 });
   await preview.locator("iframe").waitFor({ state: "detached" });
@@ -274,7 +292,7 @@ test("iPhone Markdown preview reads the renamed file at the pinned commit and re
   assert.deepEqual(network, []);
   assert.equal(sandboxLoads.length, 1, "one local renderer for all fences in this revision");
   if (process.env.IPHONE_MARKDOWN_EVIDENCE) await page.screenshot({path: `${process.env.IPHONE_MARKDOWN_EVIDENCE}/preview.png`});
-  await button("‹ Changes").tap();
+  await button("Back to diff").tap();
   assert.ok(await button("Preview Markdown").isVisible());
   assert.ok(await button("More").evaluate(el => el === document.activeElement));
 });
@@ -285,14 +303,27 @@ test("iPhone Markdown handles absent sides, omitted empty bytes and an unverifie
     { patch: "--- a/a.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n", method: "ReadBaseFile", absent: "Deleted file", commit: pinned },
     { patch: "--- a/a.md\n+++ b/a.md\n@@ -1 +1 @@\n-a\n+b\n", method: "ReadFile", absent: "Base commit unavailable", commit: "main" },
   ];
-  for (const { patch, method, absent, commit } of cases) {
-    const { page, button } = await openChanges(t, { patch, commit });
+  const { page, button } = await openChanges(t, { patch: cases[0].patch, commit: cases[0].commit });
+  const methods = ["Config", "Themes", "Changes", "Diff"];
+  for (const [index, { patch, method, absent, commit }] of cases.entries()) {
+    if (index > 0) {
+      await button("Back to diff").tap();
+      await refreshLegacyDiff(page, { patch, commit });
+      methods.push("Diff");
+    }
     await button("Preview Markdown").tap();
-    assert.deepEqual((await actionTrace(page)).map(a => a.method), ["Config", "Themes", "Diff", method]);
-    await page.evaluate(([base, path, commit]) => reads[0].resolve(base ? { ok: true, commit } : { path }),
+    methods.push(method);
+    assert.deepEqual((await actionTrace(page)).map(a => a.method), methods);
+    await page.evaluate(([base, path, commit]) => reads.at(-1).resolve(base ? { ok: true, commit } : { path }),
       [method === "ReadBaseFile", `${root}/a.md`, pinned]);
     const preview = page.getByRole("dialog", { name: "a.md" });
     await preview.getByText("Empty file", { exact: true }).waitFor();
+    if (absent === "Base commit unavailable") {
+      await preview.getByRole("button", { name: "Before" }).tap();
+    } else {
+      assert.equal(await preview.getByRole("group", { name: "Markdown revision" }).count(), 0);
+      assert.equal(await preview.locator(".file-preview-pane:visible").count(), 1);
+    }
     assert.ok(await preview.getByText(absent, { exact: true }).isVisible());
   }
 });
@@ -304,13 +335,15 @@ test("iPhone Markdown rejects an unconfirmed revision and keeps the patch access
   const preview = page.getByRole("dialog", { name: "a.md" });
   await page.evaluate(() => reads[0].resolve({ ok: true, commit: "f".repeat(40), data: btoa("wrong tip") }));
   await reply(page, 1, "a.md", "Current text");
+  await preview.getByRole("button", { name: "Before" }).tap();
   await preview.getByText(/did not confirm the requested commit/).waitFor();
   assert.doesNotMatch(await preview.innerText(), /wrong tip/);
-  await button("‹ Changes").tap();
+  await button("Back to diff").tap();
   await button("Preview Markdown").tap();
   await page.evaluate(() => reads[2].reject("unknown method: ReadBaseFile"));
+  await preview.getByRole("button", { name: "Before" }).tap();
   await preview.getByText(/unknown method/).waitFor();
-  await button("‹ Changes").tap();
+  await button("Back to diff").tap();
   await reply(page, 3, "a.md", "# late revision");
   assert.equal(await preview.count(), 0);
   assert.ok(await page.getByRole("region", { name: "Changes in a.md" }).isVisible());
@@ -333,10 +366,11 @@ test("iPhone groups local paths under either side of a rename and keeps navigati
     assert.deepEqual(await sections.first().locator("h3 button").allTextContents(), ["bench/render.toml", "new.go"]);
     assert.deepEqual(await sections.last().locator("h3 button").allTextContents(), ["terminal.toml"]);
     assert.ok(await sections.first().getByText(/Renamed from old.go/).isVisible());
+    await button("Next file").tap();
     if (patch === edited) assert.equal(await sections.first().locator('[data-review-path="new.go"] .added .diff-code').textContent(), "\treturn 42");
     await button("new.go").tap();
     await verifyCalls(page, ["new.go"]);
-    await button("‹ Changes").tap();
+    await button("Back to diff").tap();
     assert.ok(await sections.first().getByRole("region", { name: "Changes in bench/render.toml" }).isVisible());
   }
 });
@@ -386,7 +420,7 @@ test("iPhone refresh and file Back preserve the visible patch position when earl
   assert.ok(await sheet.evaluate(el => el.scrollTop) > scroll, "offset accounts for the inserted file");
   await row.getByRole("button", { name: path, exact: true }).tap();
   await reply(page, 0, path, "file contents");
-  await button("‹ Changes").tap();
+  await button("Back to diff").tap();
   assert.ok(Math.abs(await position() - before) <= 2, "Back returns to the reviewed file");
   await button("Done").dispatchEvent("click"); // hidden on touch
   assert.equal(await page.locator("#heading").innerText(), "Offline work");
@@ -569,19 +603,21 @@ test("iPhone refuses stale or unavailable context and ignores a response from a 
 
 test("iPhone keeps unknown Diff metadata distinct from a clean worktree", async t => {
   const { uncommitted, ...legacy } = demo["1"].Diff;
+  const { page } = await openChanges(t, legacy);
+  const sheet = page.locator("#diff-sheet");
   for (const [result, heading] of [
     [legacy, "Changed files"],
     [{ ...legacy, base: "HEAD" }, "Uncommitted changes only"],
     [{ ...legacy, base: null, uncommitted }, "Other changed files"],
   ]) {
-    const { page } = await openChanges(t, result);
+    if (result !== legacy) await refreshLegacyDiff(page, result);
     const region = page.getByRole("region", { name: heading, exact: true });
     assert.ok(await region.getByRole("region", { name: "Changes in scrollback.toml" }).isVisible());
-    assert.doesNotMatch(await page.locator("#diff-sheet").innerText(), /No uncommitted changes|Committed on this branch|Against HEAD/);
+    assert.doesNotMatch(await sheet.innerText(), /No uncommitted changes|Committed on this branch|Against HEAD/);
   }
   for (const result of [{ base: null, patch: "" }, { base: "main", patch: "", truncated: true }, { ok: false }]) {
-    const { page } = await openChanges(t, result);
-    assert.doesNotMatch(await page.locator("#diff-sheet").innerText(), /no changes|no uncommitted|against HEAD/i);
+    await refreshLegacyDiff(page, result);
+    assert.doesNotMatch(await sheet.innerText(), /no changes|no uncommitted|against HEAD/i);
   }
 });
 
@@ -682,6 +718,7 @@ async function verifyCalls(page, names) {
   assert.deepEqual(await actionTrace(page), [
     { method: "Config" },
     { method: "Themes" },
+    { method: "Changes", args: { id: "7", request: { kind: "working" } } },
     { method: "Diff", args: { id: "7" } },
     ...names.map(name => ({ method: "ReadFile", args: { id: "7", path: `${root}/${name}` } })),
   ]);
@@ -692,7 +729,7 @@ for (const stale of ["success", "error"]) {
     const { page, button } = await openChanges(t);
     await button("first.txt").tap();
     assert.equal(await page.locator("#file-status").innerText(), "Loading…");
-    await button("‹ Changes").tap();
+    await button("Back to diff").tap();
     await button("second.txt").tap();
     const text = "Second file\ncafé ☕\n";
     await reply(page, 1, "second.txt", text);
@@ -701,7 +738,7 @@ for (const stale of ["success", "error"]) {
     assert.ok(await page.getByRole("dialog", { name: "second.txt" }).isVisible());
     assert.equal(await page.locator("#file-content").textContent(), text);
     assert.equal(await page.locator("#file-status").textContent(), "");
-    await button("‹ Changes").tap();
+    await button("Back to diff").tap();
     await button("Close").dispatchEvent("click"); // hidden on touch
     await button("‹ Sessions").tap();
     assert.ok(await button("Offline work: parked").isVisible());
@@ -712,14 +749,14 @@ for (const stale of ["success", "error"]) {
 test("iPhone: backing out ignores a late read; a current error can be retried", async t => {
   const { page, button } = await openChanges(t);
   await button("first.txt").tap();
-  await button("‹ Changes").tap();
+  await button("Back to diff").tap();
   await reply(page, 0, "first.txt", "Discard this reply");
   assert.ok(await page.locator("#file-sheet").isHidden());
   assert.equal(await page.locator("#file-content").textContent(), "");
   await button("first.txt").tap();
   await page.evaluate(() => window.reads[1].reject("File unavailable"));
   assert.equal(await page.locator("#file-status").innerText(), "File unavailable");
-  await button("‹ Changes").tap();
+  await button("Back to diff").tap();
   await button("first.txt").tap();
   assert.equal(await page.locator("#file-status").innerText(), "Loading…");
   await reply(page, 2, "first.txt", "");

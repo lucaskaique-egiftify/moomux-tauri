@@ -7,73 +7,37 @@ import UserNotifications
 import WebKit
 #endif
 
-struct PhoneRefreshRow: Codable, Sendable {
-    let id: String
-    let name: String
-    var waiting: Bool
-    var archived: Bool
-    // Absent from a row an older core or build wrote.
-    var project: String? = nil
+// The notification rules are shared Rust (refresh_ledger.rs, phone_refresh.rs). This file
+// only schedules the background poll and posts what the rules return.
+
+/// What the rules ask the phone to do (`refresh_ledger::Poll`).
+struct PhonePoll: Decodable {
+    struct Post: Decodable {
+        let tag: String
+        let host: String
+        let id: String
+        let title: String
+        let subtitle: String
+    }
+    let post: [Post]
+    let cancel: [String]
+    let waiting: Int
 }
 
-/// The native app's banner subtitle: the project, plus the computer's name once
-/// more than one computer is saved (`Notifier.post`).
-func phoneNoticeSubtitle(project: String?, computer: String, computerCount: Int) -> String {
-    let project = project ?? ""
-    guard computerCount > 1 else { return project }
-    return project.isEmpty ? computer : "\(project) · \(computer)"
-}
-
-struct PhoneRefreshLedger {
-    // Only shares survive relaunch; storing transitions would turn the first
-    // snapshot of a cold background launch into a burst of stale banners.
-    private(set) var shares: [String: Int]
-    private var previous = [String: [String: PhoneRefreshRow]]()
-    var total: Int { shares.values.reduce(0, +) }
-
-    init(shares: [String: Int]) { self.shares = shares }
-
-    static func identifier(_ host: String, _ session: String) -> String {
-        // Encoded host has no separator, even if the session contains one.
-        "phone-wait:" + Data(host.utf8).base64EncodedString() + ":" + session
-    }
-
-    mutating func keep(_ hosts: Set<String>) {
-        shares = shares.filter { hosts.contains($0.key) }
-        previous = previous.filter { hosts.contains($0.key) }
-    }
-
-    mutating func apply(_ host: String, _ rows: [PhoneRefreshRow]) -> (started: [PhoneRefreshRow], ended: [String]) {
-        let old = previous[host] ?? [:]
-        let now = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        previous[host] = now
-        let visible = now.values.filter { $0.waiting && !$0.archived }
-        shares[host] = visible.count
-        return (visible.filter { old[$0.id]?.waiting == false },
-                old.values.filter { $0.waiting && !$0.archived && (now[$0.id]?.waiting != true || now[$0.id]?.archived == true) }
-                    .map { Self.identifier(host, $0.id) })
-    }
-}
-
+/// A tapped banner's session. The banner carries it in `userInfo`.
 struct PhoneNotice: Equatable {
     let host: String
     let session: String
 
-    init?(_ identifier: String, saved: Set<String>) {
-        let fields = identifier.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
-        guard fields.count == 3, fields[0] == "phone-wait", !fields[2].isEmpty,
-              let bytes = Data(base64Encoded: String(fields[1])),
-              let host = String(data: bytes, encoding: .utf8), saved.contains(host) else { return nil }
+    init?(_ info: [AnyHashable: Any], saved: Set<String>) {
+        guard let host = info["host"] as? String, let session = info["id"] as? String,
+              !session.isEmpty, saved.contains(host) else { return nil }
         self.host = host
-        session = String(fields[2])
+        self.session = session
     }
 
-    static func present(_ identifier: String, saved: Set<String>, visible: String?) -> Bool {
-        identifier != visible && PhoneNotice(identifier, saved: saved) != nil
-    }
-
-    static func respond(_ identifier: String, opened: Bool, saved: Set<String>, deliver: (PhoneNotice) -> Void) {
-        guard opened, let notice = PhoneNotice(identifier, saved: saved) else { return }
+    static func respond(_ info: [AnyHashable: Any], opened: Bool, saved: Set<String>, deliver: (PhoneNotice) -> Void) {
+        guard opened, let notice = PhoneNotice(info, saved: saved) else { return }
         deliver(notice)
     }
 }
@@ -81,12 +45,12 @@ struct PhoneNotice: Equatable {
 // Cancellation drops queued hosts. A transport must itself be cancellable
 // or bounded: a structured task group waits for its cancelled child.
 @MainActor func pollPhones(_ hosts: [String], limit: Int = 3, timeout: Duration = .seconds(5),
-                          read: @escaping @Sendable (String) async -> [PhoneRefreshRow]?,
-                          accept: (String, [PhoneRefreshRow]) -> Bool) async -> Bool {
-    await withTaskGroup(of: (String, [PhoneRefreshRow]?).self) { group in
+                          read: @escaping @Sendable (String) async -> Data?,
+                          accept: (String, Data) -> Bool) async -> Bool {
+    await withTaskGroup(of: (String, Data?).self) { group in
         func enqueue(_ host: String) {
             group.addTask {
-                let rows = await withTaskGroup(of: [PhoneRefreshRow]?.self) { race in
+                let rows = await withTaskGroup(of: Data?.self) { race in
                     race.addTask { await read(host) }
                     race.addTask { try? await Task.sleep(for: timeout); return nil }
                     let first = await race.next()
@@ -108,16 +72,53 @@ struct PhoneNotice: Equatable {
     }
 }
 
+struct PhonePageWake {
+    enum Activation: Equatable {
+        case none, replaceBackgroundPage, probe(Int)
+    }
+
+    private var hasBeenActive = false
+    private var coldBackgroundLaunch = false
+    private(set) var replacingBackgroundPage = false
+    private var revision = 0
+
+    var canDeliverTap: Bool { hasBeenActive && !replacingBackgroundPage }
+
+    mutating func backgroundRefreshDelivered() {
+        if !hasBeenActive { coldBackgroundLaunch = true }
+    }
+
+    mutating func becameActive(hasPage: Bool, isLoading: Bool) -> Activation {
+        hasBeenActive = true
+        revision += 1
+        defer { coldBackgroundLaunch = false }
+        guard hasPage else { return .none }
+        if coldBackgroundLaunch {
+            replacingBackgroundPage = true
+            return .replaceBackgroundPage
+        }
+        return isLoading || replacingBackgroundPage ? .none : .probe(revision)
+    }
+
+    mutating func pageChanged() { revision += 1 }
+
+    mutating func foregroundReplacementFinished() { replacingBackgroundPage = false }
+
+    func stillCurrent(_ probe: Int) -> Bool { revision == probe }
+}
+
 #if os(iOS)
 private let refreshLog = Logger(subsystem: "app.moomux.Moomux", category: "background-refresh")
 
 typealias PhoneReadReply = @convention(c) (UInt, UnsafePointer<UInt8>?, Int) -> Void
 typealias PhoneRead = @convention(c) (UnsafePointer<CChar>, UInt, PhoneReadReply) -> Void
+typealias PhoneApply = @convention(c) (UnsafePointer<CChar>, UnsafePointer<UInt8>, Int) -> Bool
+typealias PhoneOnScreen = @convention(c) (Bool) -> Void
 typealias PhoneTap = @convention(c) (UnsafePointer<UInt8>, Int, UnsafePointer<UInt8>, Int) -> Void
 
 private final class PendingRead {
-    let continuation: CheckedContinuation<[PhoneRefreshRow]?, Never>
-    init(_ continuation: CheckedContinuation<[PhoneRefreshRow]?, Never>) { self.continuation = continuation }
+    let continuation: CheckedContinuation<Data?, Never>
+    init(_ continuation: CheckedContinuation<Data?, Never>) { self.continuation = continuation }
 }
 
 // Expiration must answer the system immediately, even while an already
@@ -133,14 +134,14 @@ private final class PendingRead {
     }
 }
 
-private func readHost(_ host: String, using readSnapshot: PhoneRead) async -> [PhoneRefreshRow]? {
+// Rust's read is opaque here: it goes back to Rust's apply as it came.
+private func readHost(_ host: String, using readSnapshot: PhoneRead) async -> Data? {
     await withCheckedContinuation { continuation in
         let context = Unmanaged.passRetained(PendingRead(continuation)).toOpaque()
         host.withCString { name in
             readSnapshot(name, UInt(bitPattern: context)) { token, bytes, length in
                 let pending = Unmanaged<PendingRead>.fromOpaque(UnsafeRawPointer(bitPattern: token)!).takeRetainedValue()
-                let rows = bytes.flatMap { try? JSONDecoder().decode([PhoneRefreshRow].self, from: Data(bytes: $0, count: length)) }
-                pending.continuation.resume(returning: rows)
+                pending.continuation.resume(returning: bytes.map { Data(bytes: $0, count: length) })
             }
         }
     }
@@ -151,22 +152,22 @@ private func readHost(_ host: String, using readSnapshot: PhoneRead) async -> [P
     static let taskID = "app.moomux.Moomux.refresh"
     private let defaults = UserDefaults.standard
     private var hosts = Set(UserDefaults.standard.stringArray(forKey: "phoneRefreshHosts") ?? [])
-    private var names = UserDefaults.standard.dictionary(forKey: "phoneRefreshNames") as? [String: String] ?? [:]
-    private var ledger = PhoneRefreshLedger(shares: UserDefaults.standard.dictionary(forKey: "phoneRefreshShares") as? [String:Int] ?? [:])
-    // An old poll must not overwrite a newer foreground tick or resurrect
-    // a forgotten (even subsequently re-added) computer.
-    private var revision = [String: UInt64]()
-    private var serial: UInt64 = 0
+    // The badge as the rules last counted it.
+    private var waiting = 0
     private var work: Task<Void, Never>?
     private var requestedAuthorization = false
-    var visible: String?
+    private weak var appPage: WKWebView?
+    private var pageLoading: NSKeyValueObservation?
+    private var pageWake = PhonePageWake()
+    private var deferredTap: PhoneNotice?
     private var tapped: PhoneTap?
 
-    func register(_ read: @escaping PhoneRead, tapped: @escaping PhoneTap) {
+    func register(_ read: @escaping PhoneRead, apply: @escaping PhoneApply, onScreen: @escaping PhoneOnScreen,
+                  tapped: @escaping PhoneTap) {
         self.tapped = tapped
         UNUserNotificationCenter.current().delegate = self
         let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.taskID, using: .main) { task in
-            MainActor.assumeIsolated { self.run(task, read: read) }
+            MainActor.assumeIsolated { self.run(task, read: read, apply: apply) }
         }
         if registered {
             refreshLog.notice("Background refresh handler registered")
@@ -177,30 +178,91 @@ private func readHost(_ host: String, using readSnapshot: PhoneRead) async -> [P
             MainActor.assumeIsolated { self.schedule() }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { self.authorizeNotifications(); self.reviveWebViews() }
+            onScreen(true)
+            MainActor.assumeIsolated { self.reviveAppPage(); self.authorizeNotifications() }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
+            onScreen(false)
         }
     }
 
-    // iOS can end the page's web process while the app is in the background,
-    // and the page then stays black on return. Ask each page for a reply and
-    // reload a page that gives none.
-    private func reviveWebViews() {
-        func webViews(in view: UIView) -> [WKWebView] {
-            (view as? WKWebView).map { [$0] } ?? view.subviews.flatMap(webViews)
-        }
-        let pages = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows).flatMap(webViews)
-        for page in pages {
-            var answered = false
-            page.evaluateJavaScript("document.readyState") { result, _ in answered = result != nil }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                guard !answered else { return }
-                refreshLog.error("Web page did not answer after resume; reloading")
-                if page.url == nil, let start = URL(string: "tauri://localhost") {
-                    page.load(URLRequest(url: start))
-                } else {
-                    page.reload()
+    func registerPage(_ page: WKWebView) {
+        appPage = page
+        pageWake.pageChanged()
+        pageWake.foregroundReplacementFinished()
+        pageLoading = page.observe(\.isLoading) { [weak self] page, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.appPage === page else { return }
+                self.pageWake.pageChanged()
+                guard self.pageWake.replacingBackgroundPage, !page.isLoading else { return }
+                DispatchQueue.main.async { [weak page] in
+                    // Replacing a provisional load can emit an intermediate
+                    // "not loading" before WebKit starts the new navigation.
+                    guard let page, self.appPage === page, !page.isLoading else { return }
+                    self.pageWake.foregroundReplacementFinished()
+                    self.deliverDeferredTap()
                 }
+            }
+        }
+        deliverDeferredTap()
+    }
+
+    private func reviveAppPage() {
+        let page = appPage
+        switch pageWake.becameActive(hasPage: page != nil, isLoading: page?.isLoading == true) {
+        case .none:
+            break
+        case .replaceBackgroundPage:
+            // A document built without a visible scene can answer JavaScript
+            // even though the screen is blank. Replace it once on first activation.
+            refreshLog.notice("Loading foreground UI after a background-only launch")
+            if let page, !reload(page) { pageWake.foregroundReplacementFinished() }
+        case .probe(let revision):
+            if let page, canProbe(page) { probe(page, revision: revision) }
+        }
+        deliverDeferredTap()
+    }
+
+    private func canProbe(_ page: WKWebView) -> Bool {
+        guard UIApplication.shared.applicationState == .active,
+              let window = page.window, !window.isHidden else { return false }
+        return window.rootViewController?.presentedViewController == nil
+    }
+
+    private func probe(_ page: WKWebView, revision: Int) {
+        // An empty document answers readyState too. Wait for a frame with a laid-out
+        // app surface. This checks WebKit layout, not the pixels presented by UIKit.
+        var ready = false
+        page.callAsyncJavaScript("""
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            const box = document.querySelector('main')?.getBoundingClientRect();
+            return !!box && box.width > 0 && box.height > 0;
+            """, arguments: [:], in: nil, in: .page) { result in
+                if case .success(let value) = result { ready = value as? Bool == true }
+            }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak page] in
+            // A host switch or settings import can finish a load while this
+            // callback is pending. Never reload that newer document.
+            guard !ready, let page, self.appPage === page, self.pageWake.stillCurrent(revision),
+                  !page.isLoading, self.canProbe(page) else { return }
+            refreshLog.error("No laid-out app frame after resume; reloading")
+            _ = self.reload(page)
+        }
+    }
+
+    private func reload(_ page: WKWebView) -> Bool {
+        if page.url?.scheme == "tauri", page.backForwardList.currentItem != nil,
+           page.reload() != nil { return true }
+        return page.load(URLRequest(url: URL(string: "tauri://localhost")!)) != nil
+    }
+
+    private func deliverDeferredTap() {
+        guard pageWake.canDeliverTap, let tap = deferredTap else { return }
+        deferredTap = nil
+        guard hosts.contains(tap.host) else { return }
+        Array(tap.host.utf8).withUnsafeBufferPointer { host in
+            Array(tap.session.utf8).withUnsafeBufferPointer { session in
+                tapped?(host.baseAddress!, host.count, session.baseAddress!, session.count)
             }
         }
     }
@@ -214,7 +276,7 @@ private func readHost(_ host: String, using readSnapshot: PhoneRead) async -> [P
                 if try await center.requestAuthorization(options: [.alert, .sound, .badge]) {
                     // A foreground Watch may have updated the ledger while the
                     // system prompt was open. Apply its current count now.
-                    try? await center.setBadgeCount(ledger.total)
+                    try? await center.setBadgeCount(waiting)
                 }
             } catch {
                 requestedAuthorization = false
@@ -225,23 +287,23 @@ private func readHost(_ host: String, using readSnapshot: PhoneRead) async -> [P
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse) async {
         let opened = response.actionIdentifier == UNNotificationDefaultActionIdentifier
-        let identifier = response.notification.request.identifier
+        let info = response.notification.request.content.userInfo
         await MainActor.run {
-            PhoneNotice.respond(identifier, opened: opened, saved: hosts) { tap in
-                Array(tap.host.utf8).withUnsafeBufferPointer { host in
-                    Array(tap.session.utf8).withUnsafeBufferPointer { session in
-                        tapped?(host.baseAddress!, host.count, session.baseAddress!, session.count)
-                    }
-                }
+            PhoneNotice.respond(info, opened: opened, saved: hosts) { tap in
+                // The background document must not claim a route that only
+                // the foreground replacement can display.
+                deferredTap = tap
+                deliverDeferredTap()
             }
         }
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
         willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        let identifier = notification.request.identifier
+        // The rules already left out the session on screen.
+        let info = notification.request.content.userInfo
         return await MainActor.run {
-            PhoneNotice.present(identifier, saved: hosts, visible: visible) ? [.banner, .list, .sound] : []
+            PhoneNotice(info, saved: hosts) != nil ? [.banner, .list, .sound] : []
         }
     }
 
@@ -258,20 +320,22 @@ private func readHost(_ host: String, using readSnapshot: PhoneRead) async -> [P
         }
     }
 
-    private func run(_ task: BGTask, read: @escaping PhoneRead) {
+    private func run(_ task: BGTask, read: @escaping PhoneRead, apply: @escaping PhoneApply) {
+        pageWake.backgroundRefreshDelivered()
         refreshLog.notice("Background refresh delivered; saved computer count: \(self.hosts.count, privacy: .public)")
         schedule()
         let completion = RefreshCompletion(task)
         guard work == nil else { completion.finish(false, reason: "poll already running"); return }
-        let versions = revision
         let saved = hosts.sorted()
         var deadline: Task<Void, Never>?
         let poll = Task {
-            let ok = await pollPhones(saved, read: { await readHost($0, using: read) }) { host, rows in
-                guard self.hosts.contains(host), self.revision[host] == versions[host],
-                      UIApplication.shared.applicationState != .active else { return false }
-                self.apply(rows, host: host, background: true)
-                return true
+            let ok = await pollPhones(saved, read: { await readHost($0, using: read) }) { host, read in
+                // Rust drops a read of a forgotten computer, or one seen in the foreground since.
+                guard UIApplication.shared.applicationState != .active else { return false }
+                return read.withUnsafeBytes { bytes in
+                    guard let base = bytes.bindMemory(to: UInt8.self).baseAddress else { return false }
+                    return host.withCString { apply($0, base, bytes.count) }
+                }
             }
             deadline?.cancel()
             self.work = nil
@@ -289,99 +353,56 @@ private func readHost(_ host: String, using readSnapshot: PhoneRead) async -> [P
         }
     }
 
-    func save(_ saved: [String], names renamed: [String: String]) {
-        if names != renamed {
-            names = renamed
-            defaults.set(renamed, forKey: "phoneRefreshNames")
-        }
+    func save(_ saved: [String]) {
         let next = Set(saved)
         guard hosts != next else { return }
-        let removed = hosts.subtracting(next)
-        for host in next.subtracting(hosts) { serial += 1; revision[host] = serial }
-        for host in removed { revision.removeValue(forKey: host) }
         hosts = next
         defaults.set(saved, forKey: "phoneRefreshHosts")
-        ledger.keep(next)
-        persistBadge()
         if next.isEmpty {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskID)
             refreshLog.notice("Background refresh cancellation requested after removing the last computer")
         }
-        if !removed.isEmpty {
-            let center = UNUserNotificationCenter.current()
-            Task {
-                let notifications = await center.deliveredNotifications()
-                let prefixes = removed.subtracting(hosts).map { PhoneRefreshLedger.identifier($0, "") }
-                let ids = notifications.map(\.request.identifier).filter { id in prefixes.contains { id.hasPrefix($0) } }
-                center.removeDeliveredNotifications(withIdentifiers: ids)
-            }
-        }
     }
 
-    func foreground(_ host: String, rows: [PhoneRefreshRow]) {
-        guard hosts.contains(host), UIApplication.shared.applicationState == .active else { return }
-        serial += 1
-        revision[host] = serial
-        apply(rows, host: host, background: false)
-    }
-
-    private func apply(_ rows: [PhoneRefreshRow], host: String, background: Bool) {
-        let old = ledger.shares[host]
-        let change = ledger.apply(host, rows)
-        if old != ledger.shares[host] { persistBadge() }
+    func post(_ poll: PhonePoll) {
         let center = UNUserNotificationCenter.current()
-        if !change.ended.isEmpty { center.removeDeliveredNotifications(withIdentifiers: change.ended) }
-        for row in change.started {
-            let identifier = PhoneRefreshLedger.identifier(host, row.id)
-            if !background && identifier == visible { continue }
+        if !poll.cancel.isEmpty { center.removeDeliveredNotifications(withIdentifiers: poll.cancel) }
+        for item in poll.post {
             let content = UNMutableNotificationContent()
-            content.title = row.name
-            content.subtitle = phoneNoticeSubtitle(project: row.project, computer: names[host] ?? host,
-                                                    computerCount: hosts.count)
+            content.title = item.title
+            content.subtitle = item.subtitle
             content.body = "needs input"
             content.sound = .default
-            center.add(UNNotificationRequest(identifier: identifier,
-                                             content: content, trigger: nil), withCompletionHandler: nil)
+            content.userInfo = ["host": item.host, "id": item.id]
+            center.add(UNNotificationRequest(identifier: item.tag, content: content, trigger: nil),
+                       withCompletionHandler: nil)
         }
+        refreshLog.notice("Notifications: \(poll.post.count, privacy: .public) posted, \(poll.cancel.count, privacy: .public) cancelled, \(poll.waiting, privacy: .public) waiting")
+        waiting = poll.waiting
+        center.setBadgeCount(poll.waiting, withCompletionHandler: nil)
     }
-
-    private func persistBadge() {
-        defaults.set(ledger.shares, forKey: "phoneRefreshShares")
-        UNUserNotificationCenter.current().setBadgeCount(ledger.total, withCompletionHandler: nil)
-    }
-}
-
-private struct PhoneHostSync: Decodable {
-    let hosts: [String]
-    let names: [String: String]?
 }
 
 @_cdecl("moomux_register_phone_refresh")
-@MainActor func registerPhoneRefresh(_ read: @escaping PhoneRead, _ tapped: @escaping PhoneTap) {
-    PhoneRefresh.shared.register(read, tapped: tapped)
+@MainActor func registerPhoneRefresh(_ read: @escaping PhoneRead, _ apply: @escaping PhoneApply,
+                                     _ onScreen: @escaping PhoneOnScreen, _ tapped: @escaping PhoneTap) {
+    PhoneRefresh.shared.register(read, apply: apply, onScreen: onScreen, tapped: tapped)
 }
 
-@_cdecl("moomux_phone_visible")
-func phoneVisible(_ bytes: UnsafePointer<UInt8>, _ length: Int) {
-    let data = Data(bytes: bytes, count: length)
-    let fields = try? JSONDecoder().decode([String].self, from: data)
-    DispatchQueue.main.async {
-        PhoneRefresh.shared.visible = fields.flatMap { $0.count == 2 ? PhoneRefreshLedger.identifier($0[0], $0[1]) : nil }
-    }
+@_cdecl("moomux_register_phone_page")
+@MainActor func registerPhonePage(_ pointer: UnsafeRawPointer) {
+    PhoneRefresh.shared.registerPage(Unmanaged<WKWebView>.fromOpaque(pointer).takeUnretainedValue())
 }
 
-@_cdecl("moomux_refresh_update")
-func phoneRefreshUpdate(_ host: UnsafePointer<UInt8>?, _ hostLength: Int, _ bytes: UnsafePointer<UInt8>, _ length: Int) {
-    let payload = Data(bytes: bytes, count: length)
-    let name = host.map { String(decoding: UnsafeBufferPointer(start: $0, count: hostLength), as: UTF8.self) }
-    DispatchQueue.main.async {
-        if let name {
-            if let rows = try? JSONDecoder().decode([PhoneRefreshRow].self, from: payload) {
-                PhoneRefresh.shared.foreground(name, rows: rows)
-            }
-        } else if let sync = try? JSONDecoder().decode(PhoneHostSync.self, from: payload) {
-            PhoneRefresh.shared.save(sync.hosts, names: sync.names ?? [:])
-        }
-    }
+@_cdecl("moomux_refresh_hosts")
+func phoneRefreshHosts(_ bytes: UnsafePointer<UInt8>, _ length: Int) {
+    let hosts = try? JSONDecoder().decode([String].self, from: Data(bytes: bytes, count: length))
+    DispatchQueue.main.async { if let hosts { PhoneRefresh.shared.save(hosts) } }
+}
+
+@_cdecl("moomux_refresh_post")
+func phoneRefreshPost(_ bytes: UnsafePointer<UInt8>, _ length: Int) {
+    let poll = try? JSONDecoder().decode(PhonePoll.self, from: Data(bytes: bytes, count: length))
+    DispatchQueue.main.async { if let poll { PhoneRefresh.shared.post(poll) } }
 }
 #endif

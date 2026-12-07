@@ -6,7 +6,7 @@ import { store } from "../store.js";
 import { call } from "../mac-core-settings.js";
 import { settingsHooks as hooks } from "../mac-settings.js";
 
-// The Core rows and Pair iPhone. `open` is the sheet; `connected` the Watch stream.
+// The Core rows and Pair phone. `open` is the sheet; `connected` the Watch stream.
 const props = defineProps({ open: Boolean, connected: Boolean });
 const desktop = !!window.moomuxDesktop;
 const macDesktop = desktop && /\bMacintosh\b/.test(navigator.userAgent);
@@ -17,7 +17,7 @@ const hostName = local ? macDesktop ? "this Mac" : "this computer" : endpoint?.h
 const port = endpoint?.port || "45876";
 const help = local
   ? "Pairing can turn on this core’s Tailscale listener for devices signed in with your account."
-  : "To pair an iPhone, select the local Unix socket on the Mac running the core.";
+  : "To pair a phone, select the local Unix socket on the Mac running the core.";
 
 const disabled = ref(!local);
 const progress = ref("");
@@ -57,7 +57,7 @@ async function pair() {
     code.addData(String.fromCharCode(...bytes), "Byte");
     code.make();
     result.value = { qr: code.createDataURL(4), link: pairing.link,
-      owner: `Scan with Moomux on your iPhone. Sign in to Tailscale as ${pairing.owner}.` +
+      owner: `Scan with Moomux on your phone. Sign in to Tailscale as ${pairing.owner}.` +
         (pairing.turned_on === true ? " The core’s tailnet listener is now on." : "") };
     progress.value = "";
   } catch (error) {
@@ -81,7 +81,8 @@ async function pair() {
   <div class="settings-row core-connection-row"><span>Connected to</span><span class="settings-value" id="core-endpoint">{{ endpointText }}</span></div>
   <div class="settings-row settings-row-actions">
   <button id="change-core" type="button" @click="$event.target.form.requestSubmit(); hooks.chooseComputer()">Change core…</button>
-  <button id="pair-iphone" type="button" :hidden="!macDesktop" :disabled="disabled" @click="pair">Pair iPhone…</button>
+  <!-- Pairing asks the local core for a link, which Ubuntu has too. -->
+  <button id="pair-phone" type="button" :hidden="!macDesktop && !local" :disabled="disabled" @click="pair">Pair phone…</button>
   </div>
   <p id="pair-progress" role="status" :hidden="!progress">{{ progress }}</p>
   <section id="mac-pair-result" :hidden="!result">
@@ -90,5 +91,5 @@ async function pair() {
     <p id="mac-pair-owner">{{ result?.owner }}</p>
   </section>
 </fieldset>
-<p class="settings-caption" id="pair-help" :hidden="!macDesktop">{{ help }}</p></div>
+<p class="settings-caption" id="pair-help" :hidden="!macDesktop && !local">{{ help }}</p></div>
 </template>

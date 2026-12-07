@@ -1,12 +1,14 @@
-"""Disposable Unix-socket core for the terminal trial. Never opens real sessions."""
+"""Disposable core for terminal tests. Never opens real sessions."""
 import argparse
 import asyncio
 import base64
 from dataclasses import dataclass, field
 import difflib
+import ipaddress
 import json
 import os
 from pathlib import Path
+import signal
 import statistics
 import time
 import uuid
@@ -91,6 +93,9 @@ def git_reply(method, args):
         result = {"ok": True, "files": len(git.local), "commits": git.commits}
     elif method == "Diff":
         result = git.diff(sid)
+    elif method == "ResolveFile":
+        session = next(s for s in SESSIONS if s["id"] == sid)
+        result = {"path": session["worktree_path"] + "/" + args["path"].lstrip("/")}
     else:
         session = next(s for s in SESSIONS if s["id"] == sid)
         root = session["worktree_path"] + "/"
@@ -132,8 +137,9 @@ async def benchmark(reader, writer):
 
 
 async def serve(reader, writer, measure=False, tmux_socket=None, sizes=None, keybar=False, legacy_attach=False,
-                omit_watch_view=None):
+                omit_watch_view=None, reject_resize=False, active_attachments=None, drop_capture=False):
     method = None
+    attached_id = None
     try:
         first_line = await reader.readline()
         if not first_line:
@@ -162,6 +168,13 @@ async def serve(reader, writer, measure=False, tmux_socket=None, sizes=None, key
                 writer.write(line({"err": "session is parked"}))
                 await writer.drain()
                 return
+            if reject_resize and session["id"] in active_attachments:
+                writer.write(line({"err": "Fixture declined the replacement attachment"}))
+                await writer.drain()
+                return
+            if reject_resize:
+                attached_id = session["id"]
+                active_attachments.add(attached_id)
             print(f"attach:{session['id']}", flush=True)
             token = str(uuid.uuid4())
             writer.write(line({"result": {"ok": True, "attach": token}}))
@@ -173,8 +186,13 @@ async def serve(reader, writer, measure=False, tmux_socket=None, sizes=None, key
             if measure:
                 await benchmark(reader, writer)
             writer.write(b"\x1b[32mMoomux terminal trial\x1b[0m\r\n")
-            writer.write(b"Disposable echo pane. Type to check input and rendering.\r\n\r\n> ")
+            writer.write(b"Disposable echo pane. Type to check input and rendering.\r\n\r\n")
+            # Extra lines for a test to click, such as links (tools/device-checks check E).
+            if extra := os.environ.get("MOOMUX_DEMO_LINES"):
+                writer.write(extra.encode() + b"\r\n\r\n")
+            writer.write(b"> ")
             await writer.drain()
+            clipboard = os.environ.get("MOOMUX_DEMO_CLIPBOARD")
             while data := await reader.read(16384):
                 print(f"input:{data.hex()}", flush=True)
                 if keybar:
@@ -184,11 +202,13 @@ async def serve(reader, writer, measure=False, tmux_socket=None, sizes=None, key
                         writer.write(b"\x1b[?1h\r\nApplication cursor mode\r\n")
                 else:
                     writer.write(data.replace(b"\r", b"\r\n> "))
+                    if clipboard and b"\r" in data:
+                        writer.write(b"\x1b]52;c;" + base64.b64encode(clipboard.encode()) + b"\x07")
                 await writer.drain()
             print(f"attach-eof:{session['id']}", flush=True)
         elif method == "Sessions":
             writer.write(line({"result": {"sessions": SESSIONS}}))
-        elif method in ("WorktreeStatus", "ChangeSummary", "Diff", "ReadFile", "ReadBaseFile"):
+        elif method in ("WorktreeStatus", "ChangeSummary", "Diff", "ReadFile", "ReadBaseFile", "ResolveFile"):
             writer.write(line(git_reply(method, request["args"])))
         elif method == "Config":
             writer.write(line({"result": {"cfg": {"projects": {
@@ -223,32 +243,43 @@ async def serve(reader, writer, measure=False, tmux_socket=None, sizes=None, key
             session[key] = args["on"]
             writer.write(line({"result": {"session": session}}))
         elif method == "Capture":
+            if drop_capture:
+                return
             ids = request["args"]["ids"]
             screens = {s["id"]: s["name"] + "\n> " for s in SESSIONS
                        if s["id"] in ids and VIEWS[s["id"]]["state"] != "parked"}
             writer.write(line({"result": {"screens": screens}}))
-        elif method == "ResizeAttach":
+        elif method == "ResizeAttach" and not reject_resize:
             if tmux_socket:
                 from tmux_fixture import resize
                 args = request["args"]
                 resize(sizes[args["attach"]], args["cols"], args["rows"])
             writer.write(line({"result": {"ok": True}}))
         else:
-            writer.write(line({"err": "Unsupported demo call"}))
+            writer.write(line({"err": f"unknown method {json.dumps(method)}"}))
         await writer.drain()
     except (ConnectionError, BrokenPipeError):
         pass
     finally:
+        if attached_id is not None:
+            active_attachments.remove(attached_id)
         if method == "Watch":
             print("watch:closed", flush=True)
         writer.close()
 
 
 async def main(socket, measure, tmux_socket, keybar=False, host="127.0.0.1", port=45876, legacy_attach=False,
-               omit_watch_view=None):
+               omit_watch_view=None, reject_resize=False, drop_capture=False):
     sizes = {}
+    active_attachments = set()
+    # SIGUSR1 turns "Preserve scrollback on switch" to needs-input (tests/iphone_refresh.py).
+    def needs_input():
+        VIEWS["1"]["state"] = "needs-input"
+        print("state:1:needs-input", flush=True)
+    asyncio.get_running_loop().add_signal_handler(signal.SIGUSR1, needs_input)
     async def connection(reader, writer):
-        await serve(reader, writer, measure, tmux_socket, sizes, keybar, legacy_attach, omit_watch_view)
+        await serve(reader, writer, measure, tmux_socket, sizes, keybar, legacy_attach, omit_watch_view,
+                    reject_resize, active_attachments, drop_capture)
     if socket is None:
         server = await asyncio.start_server(connection, host, port)
         print(f"port:{server.sockets[0].getsockname()[1]}", flush=True)
@@ -268,13 +299,20 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("socket", nargs="?")
     group.add_argument("--loopback", action="store_true", help="serve the iPhone simulator on localhost:45876")
+    group.add_argument("--listen", type=ipaddress.ip_address, metavar="IP",
+                       help="serve a different machine over TCP; use a private test network")
     parser.add_argument("--benchmark", action="store_true")
     parser.add_argument("--tmux-socket")
     parser.add_argument("--keybar", action="store_true")
     parser.add_argument("--legacy-attach", action="store_true", help="reject AttachExisting like core 0.6.106")
+    parser.add_argument("--reject-resize", action="store_true", help="reject ResizeAttach and replacement attachments")
+    parser.add_argument("--drop-capture", action="store_true", help="close Capture connections without replying")
     parser.add_argument("--omit-watch-view", choices=VIEWS, help="send the session without its Watch view")
     parser.add_argument("--host", choices=("127.0.0.1", "::1"), default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=45876, help="loopback TCP port; 0 assigns a free port")
+    parser.add_argument("--port", type=int, default=45876, help="TCP port; 0 assigns a free port")
     args = parser.parse_args()
-    asyncio.run(main(args.socket, args.benchmark, args.tmux_socket, args.keybar, args.host, args.port,
-                     args.legacy_attach, args.omit_watch_view))
+    if args.listen and args.tmux_socket:
+        parser.error("--listen cannot attach to tmux")
+    host = str(args.listen) if args.listen else args.host
+    asyncio.run(main(args.socket, args.benchmark, args.tmux_socket, args.keybar, host, args.port,
+                     args.legacy_attach, args.omit_watch_view, args.reject_resize, args.drop_capture))

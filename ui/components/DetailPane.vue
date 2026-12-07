@@ -7,14 +7,22 @@
       </button>
       <button id="pane-changes" type="button" aria-label="View Changes" title="View Changes" :disabled="phoneClient && (!detail.phoneGit.changes || detail.phoneGit.busy)" hidden><span class="header-label">+/−</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5v6m-3-3h6m-2 13L18 3m-2 15h6"/></svg></button>
       <button v-if="!desktop" id="manage" aria-label="Actions…" title="Actions…" :hidden="!store.online || !session"><span class="header-label">Actions…</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12h.1m3.9 0h.1m3.9 0h.1"/></svg></button>
+      <button v-if="!desktop" id="view-toggle" type="button" aria-label="Chat" title="Chat" hidden><span class="header-label">Chat</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg></button>
       <Teleport v-if="desktop" :to="layout.wide ? '.mac-toolbar-actions' : '#detail > header'" defer>
         <div class="mac-toolbar-terminal-actions" role="group" aria-label="Terminal actions"></div>
+      </Teleport>
+      <Teleport v-if="desktop" to=".mac-toolbar-terminal-actions" defer>
+        <button id="desktop-changes-open" type="button" title="Changes" hidden>Changes</button>
       </Teleport>
       <Teleport to=".mac-toolbar-terminal-actions" :disabled="!desktop" defer>
         <button id="detach" aria-label="Detach from tmux" aria-description="The tmux session keeps running." title="Detach from tmux — keep the session running" hidden><span class="header-label">Detach</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M11 4H5v16h6m-1-8h11m-5-5 5 5-5 5"/></svg></button>
       </Teleport>
       <Teleport to=".mac-toolbar-terminal-actions" :disabled="!desktop" defer>
         <button id="terminal-info" type="button" title="Session details (⌘I)" aria-controls="placeholder" aria-expanded="false" aria-keyshortcuts="Meta+I" hidden>Info</button>
+      </Teleport>
+      <!-- Chat comes last: the group is right-aligned, so the switch stays put when chat hides Detach and Info. -->
+      <Teleport v-if="desktop" to=".mac-toolbar-terminal-actions" defer>
+        <button id="view-toggle" type="button" aria-label="Chat" title="Chat" hidden><span class="header-label">Chat</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg></button>
       </Teleport>
     </header>
     <div id="placeholder" :class="{ 'mac-inspector': desktop && !!store.inspector?.session }"><div id="session-context"><h1 id="heading">{{ session?.name || (desktop ? "No session selected" : "Select a session") }}</h1>
@@ -26,11 +34,12 @@
         <span class="context-row"><span>Branch</span><b>{{ session.branch || "" }}</b></span>
         <span class="context-row"><span>Agent</span><b>{{ session.agent || "claude" }}</b></span>
         <span v-if="detail.drawing" class="context-row"><span>Terminal</span><b>{{ detail.drawing }}</b></span>
+        <span v-for="[label, text] in detail.fields" :key="label" class="context-row"><span>{{ label }}</span><b>{{ text }}</b></span>
         <strong v-if="session.dangerous" class="permission-warning">⚠ Permissions skipped</strong>
       </template><template v-else><template v-for="(line, i) in lines" :key="i"><br v-if="i">{{ line }}</template></template></p>
       <div id="phone-git-actions" :hidden="!(phoneClient && session)"><button id="phone-changes" :disabled="!detail.phoneGit.changes || detail.phoneGit.busy">View Changes</button><button id="phone-review" :disabled="!detail.phoneGit.review || detail.phoneGit.busy">Review in tmux</button><small id="detail-review-hint" :hidden="!session || detail.canAttach">Review needs a live session.</small></div>
       <div id="detail-change-status" :hidden="!store.detailStatus.shown"><span class="context-row"><span>Changes</span><b>{{ store.detailStatus.text }}</b></span></div>
-      <section id="detail-pr" :hidden="!(phoneClient && pr)"><h2>Pull Request</h2><div id="detail-pr-fields"><template v-if="phoneClient"><span v-for="[label, text] in prRows" :key="label" class="context-row"><span>{{ label }}</span><b>{{ text }}</b></span></template></div></section>
+      <section id="detail-pr" :hidden="!(phoneClient && pr)"><h2>Pull Request</h2><div id="detail-pr-fields"><template v-if="phoneClient"><span v-for="[label, text] in prRows" :key="label" class="context-row"><span>{{ label }}</span><b>{{ text }}</b></span><DomNode v-if="detail.timings" :node="detail.timings" /></template></div></section>
       <section id="phone-first-prompt" aria-labelledby="first-prompt-title" :hidden="!(phoneClient && prompt)">
         <h2 id="first-prompt-title">First Prompt</h2>
         <p id="first-prompt-text">{{ phoneClient ? prompt : "" }}</p>
@@ -40,12 +49,14 @@
       <div id="phone-detail-edits" :hidden="!(phoneClient && session && store.online)">
         <button id="detail-folder">Folder <span>{{ session?.folder || "None" }}</span></button>
         <button id="detail-pin">{{ session?.pinned ? "Unpin" : "Pin to Top" }}</button><button id="detail-protect">{{ session?.protected ? "Unprotect" : "Protect from Deletion" }}</button><button id="detail-archive">{{ session?.archived ? "Unarchive" : "Archive" }}</button>
-        <button id="detail-rename">Rename…</button><button id="detail-tags">Tags…</button>
+        <button id="detail-rename">Edit Session…</button><button id="detail-tags">Tags…</button>
+        <button id="detail-copy-path" :hidden="!detail.copyPath">Copy Path</button>
       </div>
       <div id="phone-detail-lifecycle" :hidden="!(phoneClient && session && store.online)"><button id="detail-park" :disabled="!session || view?.state === 'parked'">Kill tmux</button><button id="detail-delete" :disabled="!!session?.protected">Delete Session…</button></div>
       <MacInspector v-if="desktop" />
     </div>
     <div id="terminal" hidden></div>
+    <div id="chat" hidden></div>
     <template id="terminal-keys"></template>
   </section>
 </template>
@@ -58,10 +69,11 @@ import { layout } from "../mac-toolbar.js";
 import { checkWords } from "../mac-inspector.js";
 import MacInspector from "./MacInspector.vue";
 import ParkedAttach from "./ParkedAttach.vue";
+import DomNode from "./DomNode.vue";
 
 // app.js's details() fills store.detail; it owns the state this pane cannot see (create hints, renderers, in-flight launches).
 const detail = computed(() => store.detail || { stateLabel: "", state: "unknown", quip: "", hint: "", drawing: "", canAttach: false,
-  attach: { hidden: true, disabled: false, parked: false }, phoneGit: { changes: false, review: false, busy: false } });
+  attach: { hidden: true, disabled: false, parked: false }, fields: [], copyPath: false, timings: null, phoneGit: { changes: false, review: false, busy: false } });
 const session = computed(() => detail.value.session);
 const view = computed(() => detail.value.view);
 const pr = computed(() => session.value && view.value?.pr);

@@ -34,6 +34,7 @@
       <button id="phone-archived-chip" aria-label="Archived Only is on. Turn off" :hidden="!store.archived" @click="clearArchived">Archived ✕</button>
       <SessionList />
       <p id="core-update" :hidden="!store.notes.update">{{ store.notes.update }}</p>
+      <AppUpdate />
       <div class="filters">
         <input id="search" type="search" placeholder="Search names" aria-label="Find a session" v-model="store.search">
         <button id="new" disabled aria-label="New session">+</button>
@@ -43,7 +44,7 @@
     <template v-else>
       <!-- On the Mac the toolbar (MacToolbar.vue) takes these buttons into its groups and menu; elsewhere they stay put. -->
       <header :data-tauri-drag-region="macDesktop ? '' : null"><strong :hidden="desktop">Moomux</strong>
-        <Teleport v-if="macDesktop" to="#mac-workspace-menu" defer>
+        <Teleport v-if="desktop" to="#mac-workspace-menu" defer>
           <button :disabled="store.batch.disabled" :aria-label="store.batch.active ? 'Finish selecting sessions' : 'Select sessions'"
             :title="store.batch.active ? 'Finish selecting sessions' : 'Select sessions'" :aria-pressed="String(store.batch.active)"
             @click="store.batch.on.toggle">{{ store.batch.active ? "Done" : "Select Sessions" }}</button>
@@ -72,7 +73,7 @@
         </Teleport>
       </div>
       <ListState />
-      <SessionBatch v-if="macDesktop" />
+      <SessionBatch v-if="desktop" />
       <SessionList />
       <AgentUsage />
       <footer><span id="status" role="status"><span v-if="store.status.host" :class="store.status.link ? 'connection-host' : null">{{ store.status.host }}</span>{{ store.status.text }}</span>
@@ -97,6 +98,7 @@
 
 <script setup>
 import { computed, useTemplateRef, watch } from "vue";
+import AppUpdate from "./AppUpdate.vue";
 import { mountToolbarRefresh } from "glass-controls";
 import { desktop, macDesktop, phoneClient, phoneListToolbar } from "../platform.js";
 import { store } from "../store.js";

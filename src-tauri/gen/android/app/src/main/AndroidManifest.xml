@@ -1,9 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Scanning a pairing QR code is the only alternative to typing a tailnet address. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Needs-input notifications from the background refresh (PhoneRefresh.kt). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Required for a job that waits for a network connection. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- AndroidTV support -->
+    <!-- AndroidTV support. The scanner library must not make a camera required. -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false"
+        tools:replace="android:required" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"
+        tools:replace="android:required" />
+
+    <!-- Android 11+ hides other apps' handlers unless declared: the MergeRight check needs it. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="mergeright" />
+        </intent>
+    </queries>
 
     <application
         android:icon="@mipmap/ic_launcher"
@@ -11,6 +30,16 @@
         android:label="@string/app_name"
         android:theme="@style/Theme.moomux_tauri"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <!-- Dev-server links: its own process, so the proxy never touches the app's WebView. -->
+        <activity
+            android:name=".BrowserActivity"
+            android:process=":browser"
+            android:exported="false"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode" />
+        <service
+            android:name=".PhoneRefreshJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"
@@ -22,6 +51,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+            <!-- Pairing links. singleTask above means a tap reaches the running
+                 app through onNewIntent instead of starting a second one. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="moomux" android:host="connect" />
             </intent-filter>
         </activity>
 

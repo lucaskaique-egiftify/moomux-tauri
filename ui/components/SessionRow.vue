@@ -2,7 +2,7 @@
   <Wrap :tag="grouped && 'div'" :bind="{ class: 'session-with-details' }">
     <component :is="linked ? 'div' : 'button'" :class="['row', { 'in-folder': inFolder }]" :tabindex="linked ? -1 : undefined"
       :draggable="supportsLenses && list.online ? 'true' : undefined" :data-session-id="supportsLenses && list.online ? row.id : undefined"
-      v-bind="rowAria" @click="store.rowActions.click($event, row.id)" @dblclick="macDesktop && store.rowActions.dblclick($event, row.id)"
+      v-bind="rowAria" @click="store.rowActions.click($event, row.id)" @dblclick="desktop && store.rowActions.dblclick($event, row.id)"
       @keydown="linked && rowKey($event)">
       <span v-if="supportsLenses" :class="['agent-state', `state-${row.state}`]" aria-hidden="true" :title="row.stateHelp">
         <svg viewBox="0 0 16 16"><use :href="`#glyph-${row.state}`" /></svg>
@@ -47,8 +47,8 @@ const rowAria = computed(() => {
     "aria-current": String(id === store.selected),
     "aria-label": `${name}: ${state}${pinned ? ", pinned" : ""}`,
     "aria-description": badges.length ? badges.map(badge => badge.label || badge.title).join(", ") : undefined,
-    "aria-haspopup": macDesktop && list.value.online ? "menu" : undefined,
-    "aria-keyshortcuts": (macDesktop || phoneClient) && list.value.online ? "Shift+F10 ContextMenu" : undefined,
+    "aria-haspopup": desktop && list.value.online ? "menu" : undefined,
+    "aria-keyshortcuts": (desktop || phoneClient) && list.value.online ? "Shift+F10 ContextMenu" : undefined,
   };
 });
 function rowKey(event) {

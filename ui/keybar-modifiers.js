@@ -1,3 +1,4 @@
+import { readClipboard } from "./clipboard.js";
 const arrows = { ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", ArrowLeft: "D" };
 const special = { Escape: "\x1b", Enter: "\r", Tab: "\t", Backspace: "\x7f" };
 // Ghostty's input/paste.zig replaces these clipboard controls in either mode.
@@ -59,7 +60,7 @@ export function installKeybarModifiers(terminal, capturePane, options, ui) {
     terminal.focus();
     const samePane = capturePane(), request = activePaste;
     try {
-      const text = await navigator.clipboard.readText();
+      const text = await readClipboard();
       if (!text || !samePane() || request !== activePaste) return;
       const clean = text.replace(pasteControls, " ");
       if (terminal.modes.bracketedPasteMode) {
@@ -76,7 +77,7 @@ export function installKeybarModifiers(terminal, capturePane, options, ui) {
     }
   }
   return {
-    press(key) {
+    press(key, showKeyboard) {
       ui.pasteNote = "";
       const mod = modifiers.get(key);
       if (mod) {
@@ -85,12 +86,15 @@ export function installKeybarModifiers(terminal, capturePane, options, ui) {
         else if (mod.state === "armed" && now - mod.lastTap < 300) set(key, mod, "locked");
         else set(key, mod, "inactive");
         mod.lastTap = now;
-        terminal.focus();
+        if (mod.state === "inactive") terminal.focus();
+        else showKeyboard();
         return true;
       }
       if (key === "Paste") { void paste(); return true; }
       if (key === "Snippets" || key === "Attach") { reset(); return false; }
-      return send(key);
+      if (!send(key)) return false;
+      terminal.focus();
+      return true;
     },
     reset() { ui.pasteNote = ""; reset(); },
     dispose() { reset(); },

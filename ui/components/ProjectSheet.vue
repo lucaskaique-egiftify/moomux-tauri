@@ -1,9 +1,11 @@
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { core, call, load } from "../mac-core-settings.js";
 import { settingsHooks as hooks } from "../mac-settings.js";
+import { installProjectScripts } from "../project-scripts.js";
 
 const dialog = ref();
+const formEl = ref();
 const repoInput = ref();
 const mode = ref();
 const target = ref("");
@@ -13,7 +15,9 @@ const optionsOpen = ref(false);
 const message = ref("");
 const picking = ref(false);
 const form = reactive({ repo: "", name: "", base_branch: "", branch_prefix: "", emoji: "", dangerous: false, no_worktree: false });
-let original, pending, opening, starting = false;
+let original, pending, opening, starting = false, scripts;
+// Setup scripts and renaming come with the core's userscript methods; project-scripts.js drives that section by id.
+onMounted(() => { scripts = installProjectScripts(call, formEl.value); });
 
 const editing = computed(() => mode.value === "add" || mode.value === "edit");
 const title = computed(() => ({ add: "Add project", edit: `Edit ${target.value}`,
@@ -39,6 +43,14 @@ async function open(modeName) {
   nameLocked.value = modeName !== "add";
   optionsOpen.value = false;
   plain.value = original.kind === "plain";
+  scripts.close();
+  // Renaming and setup scripts need a core with the userscript methods; older cores hide both.
+  if (modeName === "edit") {
+    const current = opening;
+    scripts.open(name, original.kind !== "plain").then(supported => {
+      if (supported && current === opening && dialog.value.open && mode.value === "edit" && !core.projectBusy) nameLocked.value = false;
+    });
+  }
   show(modeName, modeName === "remove" ? `Remove “${name}” (${original.repo}) from the core configuration? Files stay on disk. Projects with sessions cannot be removed.` : "");
   starting = true;
   await nextTick(); // The mode's fields must be in place before the sheet takes focus.
@@ -72,7 +84,7 @@ async function choose() {
   }
 }
 
-async function mutate(method, args) {
+async function mutate(method, args, renameFrom) {
   if (core.projectBusy || !dialog.value.open || !projects()) return;
   core.projectBusy = true;
   try {
@@ -83,6 +95,11 @@ async function mutate(method, args) {
     const latest = cfg?.projects || {};
     if (!cfg || (target.value ? JSON.stringify(latest[target.value]) !== JSON.stringify(original) :
         Object.hasOwn(latest, args.name))) throw Error("Project configuration changed. Reopen the project to review it.");
+    if (renameFrom) {
+      if (Object.hasOwn(latest, args.name)) throw Error("That project name already exists.");
+      await call("RenameProject", { name: renameFrom, new_name: args.name });
+      core.selectedProject = args.name;
+    }
     const reply = await call(method, args);
     if (!dialog.value.open) return;
     if (method === "AddProject" && reply?.code === "not_git_repo") {
@@ -110,12 +127,14 @@ function submit() {
   if (core.projectBusy || picking.value || !dialog.value.open || !editing.value) return;
   const repo = form.repo.trim();
   const folder = repo.replace(/\/+$/, "").split("/").at(-1);
-  const name = target.value || form.name.trim() || ([".", "..", "~"].includes(folder) ? "" : folder.replace(/\s+/g, "-"));
+  const typed = form.name.trim();
+  const name = target.value ? (nameLocked.value ? target.value : typed)
+    : typed || ([".", "..", "~"].includes(folder) ? "" : folder.replace(/\s+/g, "-"));
   if (!repo || !name || /[\s/\\]/.test(name)) {
     message.value = "Enter a repo path and a project name without whitespace or slashes.";
     return;
   }
-  if (!target.value && Object.hasOwn(projects(), name)) {
+  if (name !== target.value && Object.hasOwn(projects(), name)) {
     message.value = "That project name already exists.";
     return;
   }
@@ -126,14 +145,14 @@ function submit() {
     else delete proj[key];
   }
   for (const key of ["dangerous", "no_worktree"]) proj[key] = form[key];
-  mutate(target.value ? "UpdateProject" : "AddProject", { name, proj });
+  mutate(target.value ? "UpdateProject" : "AddProject", { name, proj }, target.value && name !== target.value ? target.value : undefined);
 }
 </script>
 
 <template>
-<dialog id="project-sheet" ref="dialog" class="mac-compact-dialog" aria-labelledby="project-title" :data-mode="mode" @cancel="core.projectBusy && $event.preventDefault()">
+<dialog id="project-sheet" ref="dialog" class="mac-compact-dialog" aria-labelledby="project-title" :data-mode="mode" @cancel="(core.projectBusy || scripts?.busy) && $event.preventDefault()" @close="scripts?.close()">
   <h2 id="project-title">{{ title }}</h2>
-  <form id="project-form" @submit.prevent="submit">
+  <form id="project-form" ref="formEl" @submit.prevent="submit">
     <fieldset id="project-fields" :hidden="!editing" :disabled="!editing || core.projectBusy">
       <div class="project-field-group">
         <div class="project-path-row">
@@ -152,6 +171,29 @@ function submit() {
         <label data-git-project :hidden="plain"><input v-model="form.no_worktree" type="checkbox" name="no_worktree"> One folder, no worktrees</label>
         <label><span>Emoji</span><input v-model="form.emoji" name="emoji" aria-label="Project emoji" placeholder="None"></label>
       </details>
+      <section class="project-field-group" id="project-scripts" aria-labelledby="project-scripts-title" data-git-project hidden>
+        <h3 id="project-scripts-title">Setup scripts</h3>
+        <p class="project-scripts-note">Run on the computer after a worktree is created or before one is removed.</p>
+        <ul id="project-script-list" aria-labelledby="project-scripts-title"></ul>
+        <div id="project-script-editor" role="group" aria-label="Script editor" hidden>
+          <label><span>Name</span><input name="script_name" aria-label="Script name" placeholder="10-setup.sh" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+          <label><span>Runs</span><select name="script_event" aria-label="When the script runs">
+            <option value="worktree-create">After a worktree is created</option>
+            <option value="worktree-delete">Before a worktree is removed</option>
+          </select></label>
+          <label><span>For</span><select name="script_scope" aria-label="Projects the script runs for">
+            <option value="project">This project</option>
+            <option value="">All projects</option>
+          </select></label>
+          <textarea name="script_body" aria-label="Script contents" rows="10" spellcheck="false" autocapitalize="off" autocorrect="off"></textarea>
+          <div class="project-script-actions">
+            <button type="button" id="project-script-cancel">Cancel</button>
+            <button type="button" id="project-script-save">Save Script</button>
+          </div>
+        </div>
+        <button type="button" id="project-script-add">Add Script…</button>
+        <p id="project-script-status" role="status"></p>
+      </section>
     </fieldset>
     <p id="project-message" role="status">{{ message }}</p>
     <div class="buttons wrap">

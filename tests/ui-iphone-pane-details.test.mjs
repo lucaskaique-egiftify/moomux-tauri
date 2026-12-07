@@ -29,6 +29,7 @@ for (const width of [320, 402]) for (const colorScheme of ["light", "dark"]) {
         if (method === "session_action") {
           const {method: action, args: params} = args.action;
           if (action === "Config") return {cfg:{projects:{Moomux:{}}}};
+          if (action === "Changes") throw 'unknown method "Changes"';
           if (action === "SetSessionProtected") {
             sessions.find(s => s.id === params.id).protected = params.on;
             window.publish();
@@ -68,7 +69,7 @@ for (const width of [320, 402]) for (const colorScheme of ["light", "dark"]) {
     assert.match(await details.innerText(), /Branch\s+terminal\/render-trial/);
     assert.ok(await details.getByRole("heading", {name:"First prompt"}).isVisible());
     assert.ok(await details.getByRole("link", {name:"Pull Request"}).isVisible());
-    for (const label of ["View Changes", "Review in tmux", "Protect from Deletion", "Rename…", "Tags…", "Kill tmux", "Delete Session…"]) {
+    for (const label of ["View Changes", "Review in tmux", "Protect from Deletion", "Edit Session…", "Tags…", "Kill tmux", "Delete Session…"]) {
       assert.ok(await details.getByRole("button", {name:label, exact:true}).isEnabled(), label);
     }
     assert.ok(await page.locator("#terminal").isHidden());
@@ -139,7 +140,7 @@ for (const width of [320, 402]) for (const colorScheme of ["light", "dark"]) {
     assert.equal(traffic[3].instance, traffic[0].request.instance);
     await enter();
     await button("Kill tmux").tap();
-    await button("Stop agent").tap();
+    await page.locator("#action-confirmation [data-pilot-confirm-accept]").tap();
     // The killed session's terminal screen closes back to the list.
     await button("Compare terminal renderers: parked").waitFor();
     assert.deepEqual(await page.evaluate(() => calls.filter(c => ["detach", "attach"].includes(c.method)).map(c => c.method)), ["attach", "detach"]);

@@ -40,6 +40,9 @@ function setConfig(cfg, emoji = {}) {
   if (!projectNames.value.includes(core.selectedProject)) core.selectedProject = "";
 }
 
+// The phone Settings reads the same project list.
+export const showProjectConfig = setConfig;
+
 function showThemes(names, selected) {
   core.themes = [...new Set([...(names.length ? names : ["default"]), selected])];
   core.theme = selected;

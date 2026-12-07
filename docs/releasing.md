@@ -176,7 +176,9 @@ rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
 ```
 
 Start a local Docker engine with Buildx support for `linux/amd64` and `linux/arm64`.
-On Apple Silicon, an engine with Rosetta support speeds up the amd64 build.
+On Apple Silicon, turn on Rosetta for the amd64 build (Colima: `rosetta: true` with
+`vmType: vz` in `~/.colima/default/colima.yaml`). Under QEMU the build is slow and crashes:
+esbuild segfaults (exit 139) or rustc is killed while compiling `gtk`.
 The first build downloads the Ubuntu toolchains. Later releases reuse Docker and Cargo caches.
 
 ```sh
@@ -194,6 +196,48 @@ after all four builds succeed. With `RELEASE=0` and no `origin` remote, it build
 tree at the configured version.
 
 Windows connects to a core over TCP only. It has no Unix socket.
+
+### Check the locally built installers
+
+Build the packages on your Mac, then install them on a Windows or Ubuntu test machine.
+Run the relevant check from a checkout on that machine. Both checks use a disposable
+core and verify terminal input.
+
+- **Windows:** With Node.js, Python and WebView2 installed, run `npm ci`, then run
+  `node tests/windows_release.mjs "$env:LOCALAPPDATA/Moomux/moomux-tauri.exe"` in
+  PowerShell. This also writes fixture text to the Windows clipboard and verifies it.
+- **Ubuntu:** Run `python3 tests/linux_release.py /usr/bin/moomux-tauri`. The script's
+  header lists its Xvfb and OCR dependencies.
+
+### Optional: Check remote desktop connections
+
+Use this separate smoke test when you want to verify cross-platform remote
+connections. It is not a release requirement. For a full pass, check these six
+directions with the native desktop apps, running the demo core on a different
+machine or VM from the app in each case.
+
+| Desktop app | Demo core hosts |
+| --- | --- |
+| Mac | Windows, Ubuntu |
+| Windows | Mac, Ubuntu |
+| Ubuntu | Mac, Windows |
+
+On the core host, run `python3 tests/demo_core.py --listen CORE_IP --port 45876`
+(use `py -3` instead of `python3` on Windows if needed). Use the core host's IP
+on a private test network; the fixture listens for plain TCP without authentication.
+It serves sample sessions and an echo pane. No installed Moomux core or agents are required.
+
+On the app host, use **Computer…** to save and select `CORE_IP:45876`. Check
+that the session list loads, open **Compare terminal renderers**, and type a
+unique phrase followed by Enter. Verify that it appears in the terminal and
+that the core logs `Watch`, `AttachExisting`, and `input:`. Detach and repeat
+with the other core host.
+
+For an automated check, pass `--remote CORE_IP:45876` to the Windows or Ubuntu
+smoke command above. On Mac, build the native app with the test driver:
+`cargo build --locked -p moomux-tauri --features custom-protocol,desktop-webdriver`
+(build the UI and Ghostty first; see [CONTRIBUTING.md](../CONTRIBUTING.md)).
+Then run `python3 tests/mac_smoke.py --remote CORE_IP:45876`.
 
 ### Windows test signing
 
@@ -313,6 +357,10 @@ It replaces a TestFlight install and keeps its saved computers.
 `tools/dev-install.sh android [serial]` does the same on an Android phone with USB debugging,
 or an emulator.
 
+To check Android pairing locally, open a `moomux://connect` link with the app closed
+and again while it is running. Deny camera permission and check that manual entry
+is still available. Then allow camera access and scan a code from `moomux pair`.
+
 Wireless `adb` can fail with "No route to host" when it runs from a process that macOS has not
 given Local Network access, such as a shell inside tmux. A terminal app with that access works.
 Otherwise copy the APK from
@@ -331,12 +379,11 @@ App Store distribution requires the sandbox, so the TestFlight Mac build gets it
 container. It starts with no saved computers and no preferences, and never shares them with
 the Homebrew build beside it. That is the sandbox working, not a bug, but it looks like one
 the first time. Its entitlements are network client access and read access to a folder the
-user picks (`src-tauri/macos-appstore.entitlements`). TestFlight build 772436 predates the
-folder entitlement, so its project folder picker does not open.
+user picks (`src-tauri/macos-appstore.entitlements`).
 
 What works the same: connecting to a core over TCP, on another computer or on this Mac,
-pairing, Ghostty and xterm.js terminals through the core's streamed attach, notifications,
-opening web links, and the project folder picker.
+Ghostty and xterm.js terminals through the core's streamed attach, notifications, and
+opening web links.
 
 What does not work, and what the user does instead:
 
@@ -345,6 +392,10 @@ What does not work, and what the user does instead:
   add this Mac as a computer (`127.0.0.1` or its hostname).
 - **Local terminals through tmux.** The app cannot start tmux outside the sandbox. Over TCP,
   terminals use the streamed attach, as on the phone.
+- **Pair a phone from Settings.** This action requires the local Unix socket. Run
+  `moomux pair` on the core machine and scan the code on the phone.
+- **The project folder picker.** The app only offers it for a core connected over the
+  local Unix socket. Enter the path as it appears on the core machine.
 - **Diff tool commands.** They start other programs on worktree files. Use the Homebrew build.
 - **Opening or revealing worktree files** in Finder or an editor can be refused, because the
   sandbox grants no access to those paths.
@@ -422,6 +473,8 @@ The cutover is complete:
    cask stays at 0.7.0.
 
 On first launch the new app imports the Swift app's settings once. See the README.
+
+The [original Swift app artwork](original-icon-artwork.md) is preserved in this repo.
 
 iPhone users need no migration. The TestFlight app record `app.moomux.Moomux` continues. New
 builds replace the Swift build there.

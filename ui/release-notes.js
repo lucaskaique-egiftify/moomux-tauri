@@ -17,6 +17,24 @@ export function releaseList(data) {
     .filter(r => r.sections.length) : [];
 }
 
+const coreNoteHeadings = { feat: "New", fix: "Fixed" };
+
+function groupCoreNotes(release) {
+  const groups = new Map([["New", []], ["Fixed", []]]);
+  for (const { title, items } of release.sections) {
+    for (const item of items) {
+      // Older and unlabelled Core PRs often carry the category in their title.
+      const prefix = /^(feat|fix)(?:\([^)]+\))?!?:\s+(?=\S)/i.exec(item);
+      const canInfer = !title || title === "Other changes";
+      const heading = prefix && canInfer ? coreNoteHeadings[prefix[1].toLowerCase()] : title;
+      if (!groups.has(heading)) groups.set(heading, []);
+      groups.get(heading).push(prefix ? item.slice(prefix[0].length) : item);
+    }
+  }
+  const sections = [...groups].filter(([, items]) => items.length).map(([title, items]) => ({ title, items }));
+  return { ...release, sections };
+}
+
 export function takeUnseen(current, releases, key, mark = true) {
   if (!releases.length) return [];
   const seen = localStorage.getItem(key);
@@ -28,9 +46,7 @@ export function takeUnseen(current, releases, key, mark = true) {
 // launch) and count as read only once that sheet is up.
 function notesPanel(slot, key, subject, present) {
   let signature;
-  return data => {
-    const current = data?.version;
-    const releases = releaseList(data);
+  return (current, releases) => {
     const next = JSON.stringify([current, releases]);
     if (next === signature) return;
     signature = next;
@@ -65,10 +81,11 @@ export const openNotesHistory = () => window.dispatchEvent(new Event("moomux-rel
 const coreVersion = value => typeof value === "string" && /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(value);
 
 export function installReleaseNotes(macDesktop, present) {
-  if (!macDesktop) notesPanel("app", appKey, "Moomux", present)(appData);
-  const core = macDesktop ? data => { store.whatsNew = { data }; } : notesPanel("core", coreKey, "Core");
+  if (!macDesktop) notesPanel("app", appKey, "Moomux", present)(previewVersion, releaseList(appData));
+  const core = macDesktop ? (current, releases) => { store.whatsNew = { version: current, releases }; } : notesPanel("core", coreKey, "Core");
   return snapshot => {
-    core(snapshot?.whats_new);
+    const notes = snapshot?.whats_new;
+    core(notes?.version, releaseList(notes).map(groupCoreNotes));
     const info = snapshot?.update_available;
     store.notes.update = coreVersion(info?.current) && coreVersion(info?.latest) && compare(info.latest, info.current) > 0
       ? `Core reports an update: ${info.current} → ${info.latest}` : "";

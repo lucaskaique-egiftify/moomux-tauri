@@ -1,4 +1,14 @@
 import { installTerminalLinkProviders, terminalLinkTarget } from "./mac-terminal-links.js";
+import { decodeTerminalText, terminalFileBytes, terminalImageMime } from "./terminal-file.js";
+
+export function iphoneTerminalText({ name, data }) {
+  // Quick Look renders these formats even when the underlying bytes are text.
+  if (/\.(?:html?|rtf|svg)$/i.test(name)) return null;
+  const binary = terminalFileBytes(data);
+  if (binary.startsWith("%PDF-") || terminalImageMime(binary)) return null;
+  try { return decodeTerminalText(binary); }
+  catch { return null; }
+}
 
 export function isDevServer(text) {
   try {
@@ -35,12 +45,15 @@ export async function activatePhoneTerminalLink(text, { current, read, present, 
       try { file = await read(alternative); } catch { throw original; }
     }
     if (!current()) return;
+    if (file?.truncated || (file?.data != null && typeof file.data !== "string")) {
+      throw Error("Incomplete file reply.");
+    }
     if (typeof file?.path !== "string" || !file.path) throw Error("Core returned no resolved filename.");
     await present({ file: { name: file.path.split("/").at(-1), data: file.data ?? "" } });
   } catch (error) { if (current()) notice(String(error)); }
 }
 
-export function installPhoneTerminalLinks(terminal, { current, read, present, notice }) {
+export function installPhoneTerminalLinks(terminal, { capture, ...options }) {
   const screen = terminal.element.querySelector(".xterm-screen");
   let hovered, touch, pending, previous, latest = 0;
   installTerminalLinkProviders(terminal, {
@@ -79,7 +92,25 @@ export function installPhoneTerminalLinks(terminal, { current, read, present, no
     if (clientX < rect.left || clientX >= rect.right || clientY < rect.top || clientY >= rect.bottom ||
         Math.hypot(clientX - start.x, clientY - start.y) > 8) return;
     screen.dispatchEvent(new MouseEvent("mousemove", { clientX, clientY }));
-    if (!hovered) return;
+    if (!hovered) {
+      // With tmux `mouse on`, a lone tap clicks the cell under the finger, which
+      // selects that pane. Wait out the double-tap window so a double tap stays
+      // a word selection and never clicks.
+      if (start.secondTap || terminal.modes.mouseTrackingMode === "none") return;
+      const ticket = latest;
+      const current = capture();
+      previous = start;
+      pending = setTimeout(() => {
+        pending = null;
+        if (latest !== ticket || !current() || selected()) return;
+        for (const type of ["mousedown", "mouseup"]) {
+          screen.dispatchEvent(new MouseEvent(type, {
+            clientX, clientY, button: 0, buttons: type === "mousedown" ? 1 : 0, bubbles: true, cancelable: true,
+          }));
+        }
+      }, 300);
+      return;
+    }
     if (start.secondTap) {
       if (terminal.modes.mouseTrackingMode !== "none") event.preventDefault();
       return;
@@ -88,10 +119,11 @@ export function installPhoneTerminalLinks(terminal, { current, read, present, no
     const text = hovered;
     if (!terminalLinkTarget(text)) return;
     const ticket = latest;
+    const current = capture();
     previous = start;
     pending = setTimeout(() => {
       pending = null;
-      void activatePhoneTerminalLink(text, { current: () => latest === ticket && current() && !selected(), read, present, notice });
+      void activatePhoneTerminalLink(text, { ...options, current: () => latest === ticket && current() && !selected() });
     }, 300);
   }, events);
   return cancel;

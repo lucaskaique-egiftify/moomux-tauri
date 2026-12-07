@@ -3,7 +3,11 @@ import "./iphone-diff.css";
 import "@afitzgerald/hunkwork-web/comparison.css";
 import "./iphone-reader-parity.css";
 import { store } from "./store.js";
-import { revisionText } from "./iphone-markdown.js";
+import { installWhitespaceFilter, showPhoneDiff } from "./iphone-diff.js";
+import { installDiffFind } from "./iphone-diff-find.js";
+import { readBaseText, readWorktreeText } from "./iphone-markdown.js";
+import { normalizeHost } from "./host.js";
+import { installPhoneChanges } from "./phone-changes.js";
 import { installPromptSnippets } from "./snippets.js";
 import "./prompt-attach.css";
 import "./iphone-create.css";
@@ -13,7 +17,9 @@ const $ = id => document.getElementById(id);
 
 // The create and manage sheets are Vue components (components/CreateSheet.vue, ManageSheet.vue).
 // They read these options, and publish openCreate/openManage/askAction, through store.forms.
-export function installForms({ call, host, selection, canCreate, hideSurface, notice, inspectFiles, sessionCreated, phoneGit,
+// The Changes sheet's rows (DiffSheet.vue holds its markup) and the phone's Changes screen
+// (phone-changes.js) are built by hand on top of Hunkwork.
+export function installForms({ call, host, selection, canCreate, hideSurface, notice, alert, inspectFiles, prepareSessionCreated, phoneGit,
   organization, sessionEdit, desktop, macDesktop, reviewTarget, reviewLive, phoneTag, onManageRefresh,
   sessionById = reviewTarget, onDeleted }) {
   const f = store.forms;
@@ -21,7 +27,7 @@ export function installForms({ call, host, selection, canCreate, hideSurface, no
     hideSurface(true);
     dialog.showModal();
   }
-  Object.assign(f, { call, host, selection, canCreate, hideSurface, notice, inspectFiles, sessionCreated, phoneGit,
+  Object.assign(f, { call, host, selection, canCreate, hideSurface, notice, alert, inspectFiles, prepareSessionCreated, phoneGit,
     organization, sessionEdit, desktop, macDesktop, reviewTarget, reviewLive, phoneTag, sessionById, onDeleted, show,
     showChanges, phoneCreate: !!document.querySelector(".phone-list") });
   if (f.phoneCreate || desktop) installPromptSnippets($("create-form"), () => f.createAgent());
@@ -32,72 +38,86 @@ export function installForms({ call, host, selection, canCreate, hideSurface, no
       if (!document.querySelector("dialog[open]")) hideSurface(false);
     });
   }
-  let restoreChangesFocus;
-  if (phoneGit) {
-    const dialog = $("diff-sheet");
-    // WKWebView can restore DOM focus from the queued close event, but
-    // reopening the software keyboard needs the user's dismissal gesture.
-    const dismiss = () => {
-      dialog.close();
-      if (!document.querySelector("dialog[open]")) hideSurface(false);
-      restoreChangesFocus?.();
-      restoreChangesFocus = null;
-    };
-    dialog.querySelector("[data-close]").onclick = dismiss;
-    // DiffSheet handles Cancel for the diff sheet (Back from the page first).
-    if (dialog === manage) dialog.oncancel = event => {
-      event.preventDefault();
-      dismiss();
-    };
-  }
   $("new").onclick = () => f.openCreate();
   $("manage").onclick = () => f.openManage();
   let fileRequest = 0;
-  const showFile = (back, title, status, content = "") => { store.file = { back, title, status, content }; };
-  async function openFile(id, path, title, back, reply) {
-    const request = ++fileRequest;
-    showFile(back, title, "Loading…");
+  const showFile = (back, title, status, content = "") => {
+    store.file = { back, title, status, content };
+    return ++fileRequest;
+  };
+  function openFileSheet(request) {
     show($("file-sheet"));
+    $("file-reader-body").scrollTo(0, 0);
+    return request;
+  }
+  async function openFile(id, path, title, back, reply, current = () => true) {
+    const request = openFileSheet(showFile(back, title, "Loading…"));
     try {
       const result = reply ?? await call("ReadFile", { id, path });
-      if (request !== fileRequest || !$("file-sheet").open) return;
+      if (request !== fileRequest || !$("file-sheet").open || !current()) return;
       if (!result.path) throw Error("No file path in the reply.");
       const bytes = Uint8Array.from(atob(result.data ?? ""), char => char.charCodeAt(0));
       showFile(back, title, bytes.length ? "" : "Empty file", new TextDecoder().decode(bytes));
     } catch (e) {
-      if (request === fileRequest && $("file-sheet").open) showFile(back, title, String(e));
+      if (request === fileRequest && $("file-sheet").open && current()) showFile(back, title, String(e));
     }
   }
+  const phoneChanges = phoneGit ? installPhoneChanges($, {
+    call, computer: normalizeHost(host) || host, openFile, show, hideSurface, connection: phoneGit.connection,
+    opened: phoneGit.changesOpened, closed: phoneGit.changesClosed,
+  }) : null;
   // Each installation belongs to one connected host; a switch/relaunch starts
   // a new webview document. Session IDs are only unique within that host.
-  // The DiffSheet component renders the reply and calls `show` once it is ready.
-  async function showChanges(session, current = () => true, restoreFocus) {
-    const result = await call("Diff", { id: session.id });
-    if (!current()) return;
-    const root = session.worktree_path?.startsWith("/") ? session.worktree_path.replace(/\/+$/, "") : null;
-    await new Promise(resolve => {
-      store.diff = { name: session.name, result, inspectFiles, desktop, notice,
-        reload: () => call("Diff", { id: session.id }),
-        openFile: root !== null ? path => openFile(session.id, `${root}/${path}`, path, "‹ Changes") : null,
-        readText: root !== null ? async path => {
-          const fullPath = `${root}/${path}`;
-          const reply = await call("ReadFile", { id: session.id, path: fullPath });
-          if (reply.path !== fullPath) throw Error("File unavailable");
-          return revisionText(reply);
-        } : null,
-        readBase: async (path, commit) => {
-          const reply = await call("ReadBaseFile", { id: session.id, path, commit });
-          if (reply.ok !== true) return null;
-          if (reply.commit !== commit) throw Error("Core did not confirm the requested commit");
-          return revisionText(reply);
-        },
-        show() {
-          restoreChangesFocus = restoreFocus;
-          show($("diff-sheet"));
-          resolve();
-        } };
-    });
+  function renderChanges(session, result) {
+    $("diff-summary").textContent = !result.ok ? "No Git worktree" : `Against ${result.base || "HEAD"}${result.truncated ? " · truncated" : ""}`;
+    $("patch").textContent = result.patch || "No changes";
+    $("patch").hidden = false;
+    const files = $("changed-files");
+    files.replaceChildren();
+    if (desktop && result.ok) {
+      const root = session.worktree_path?.startsWith("/") ? session.worktree_path.replace(/\/+$/, "") : null;
+      return showPhoneDiff(files, $("patch"), $("diff-summary"), result,
+        root !== null ? path => openFile(session.id, `${root}/${path}`, path, "Back to diff") : null,
+        root !== null ? path => readWorktreeText(call, session.id, `${root}/${path}`) : null,
+        (path, commit) => readBaseText(call, session.id, path, commit));
+    } else if (desktop) $("patch").hidden = true;
   }
-  return { showChanges, askDelete: session => f.askAction("DeleteSession", session),
-    openTerminalFile: (id, path, reply) => openFile(id, path, path, "‹ Terminal", reply) };
+  async function showChanges(session) {
+    const result = await call("Diff", { id: session.id });
+    const dialog = $("diff-sheet");
+    renderChanges(session, result);
+    const updateFilters = desktop ? installWhitespaceFilter(dialog, installDiffFind(dialog)) : null;
+    const refresh = $("diff-refresh");
+    refresh.hidden = !updateFilters;
+    refresh.disabled = false;
+    refresh.onclick = async function reload() {
+      refresh.disabled = true;
+      try {
+        const updated = await call("Diff", { id: session.id });
+        if (!dialog.open || refresh.onclick !== reload) return;
+        const top = dialog.getBoundingClientRect().top;
+        const anchor = [...dialog.querySelectorAll("[data-review-path]")]
+          .find(row => row.getBoundingClientRect().bottom > top);
+        const offset = anchor?.getBoundingClientRect().top;
+        const scroll = dialog.scrollTop;
+        renderChanges(session, updated);
+        updateFilters?.();
+        const same = anchor && dialog.querySelector(`[data-review-path="${CSS.escape(anchor.dataset.reviewPath)}"]`);
+        if (same?.getClientRects().length) dialog.scrollTop += same.getBoundingClientRect().top - offset;
+        else dialog.scrollTop = scroll;
+      } catch (error) {
+        if (dialog.open && refresh.onclick === reload) alert(`Could not refresh changes: ${error}`);
+      } finally {
+        if (refresh.onclick === reload) refresh.disabled = false;
+      }
+    };
+    show(dialog);
+  }
+  return { phoneChanges, openFile, askDelete: session => f.askAction("DeleteSession", session),
+    askKill: session => f.askAction("KillTmux", session),
+    openTerminalFile: (id, path, reply) => openFile(id, path, path, "Back to terminal", reply),
+    showTerminalFile: (name, content) => {
+      showFile("Back to terminal", name, content === "" ? "Empty file" : "", content);
+      openFileSheet();
+    } };
 }

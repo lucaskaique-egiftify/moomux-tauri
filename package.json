@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "dev": "cargo tauri dev --config src-tauri/tauri.dev.conf.json",
-    "test:ui": "npm run build && node --test --test-concurrency=4 tests/*.test.mjs",
+    "test:ui": "npm run build && node tests/run-ui.mjs --suite",
     "build": "vite build && node tools/build-about.mjs && node tools/build-mermaid.mjs"
   },
   "dependencies": {

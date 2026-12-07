@@ -15,8 +15,14 @@ fn main() {
             .file("src/mac_notifications.m")
             .file("src/mac_waiting_menu.m")
             .file("src/inspector_routing.m")
+            .file("src/mac_browser.m")
+            .file("src/browser_stores.m")
             .flag("-fobjc-arc")
             .compile("inspector_sheet");
+        println!("cargo:rerun-if-changed=src/mac_browser.m");
+        println!("cargo:rerun-if-changed=src/browser_stores.m");
+        println!("cargo:rerun-if-changed=src/browser_stores.h");
+        println!("cargo:rustc-link-lib=framework=Network");
         println!("cargo:rerun-if-changed=src/inspector_sheet.m");
         println!("cargo:rerun-if-changed=src/mac_attention.m");
         println!("cargo:rerun-if-changed=src/mac_terminal_drop.m");
@@ -42,6 +48,7 @@ fn main() {
         cc::Build::new()
             .file("src/phone_terminal_link.m")
             .file("src/phone_browser.m")
+            .file("src/browser_stores.m")
             .file("src/inspector_routing.m")
             .file("src/phone_preview_file.m")
             .file("src/phone_navigation.m")
@@ -51,6 +58,8 @@ fn main() {
             .compile("phone_terminal_link");
         println!("cargo:rerun-if-changed=src/phone_terminal_link.m");
         println!("cargo:rerun-if-changed=src/phone_browser.m");
+        println!("cargo:rerun-if-changed=src/browser_stores.m");
+        println!("cargo:rerun-if-changed=src/browser_stores.h");
         println!("cargo:rustc-link-lib=framework=Network");
         println!("cargo:rerun-if-changed=src/inspector_routing.m");
         println!("cargo:rerun-if-changed=src/inspector_routing.h");
@@ -63,10 +72,12 @@ fn main() {
         // Cargo also emits a cdylib (used on Android); only this unused iOS
         // intermediate needs to defer the host-provided symbol to load time.
         println!("cargo:rustc-cdylib-link-arg=-Wl,-U,_moomux_scan_pairing_qr");
-        println!("cargo:rustc-cdylib-link-arg=-Wl,-U,_moomux_refresh_update");
-        println!("cargo:rustc-cdylib-link-arg=-Wl,-U,_moomux_phone_visible");
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-U,_moomux_refresh_hosts");
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-U,_moomux_refresh_post");
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-U,_moomux_register_phone_page");
         println!("cargo:rustc-cdylib-link-arg=-Wl,-U,_moomux_ghostty_install");
         println!("cargo:rustc-cdylib-link-arg=-Wl,-U,_moomux_ghostty_receive");
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-U,_moomux_set_appearance");
     }
     if std::env::var_os("CARGO_FEATURE_GHOSTTY_TRIAL").is_some()
         && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")

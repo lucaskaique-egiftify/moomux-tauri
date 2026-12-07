@@ -64,6 +64,7 @@ async function open(mode, trigger = document.activeElement) {
   if (generation !== request || busy.value) return;
   dialog.scrollTop = 0;
   if (!dialog.open) dialog.showModal();
+  window.dispatchEvent(new Event("moomux-chooser-open"));
   if (adding.value) focus(canScan.value && !scanning.value ? scanButton.value : hostInput.value);
 }
 
@@ -203,7 +204,7 @@ function dismissPairing(connect) {
   finishPairing?.(answer);
 }
 
-defineExpose({ update, setBusy, open, close, scan, offerPairing, hasAddress: () => Boolean(address.value) });
+defineExpose({ update, setBusy, open, close, scan, offerPairing, isOpen: () => chooser.value.open, hasAddress: () => Boolean(address.value) });
 </script>
 
 <template>
@@ -247,7 +248,7 @@ defineExpose({ update, setBusy, open, close, scan, offerPairing, hasAddress: () 
           <button id="save-computer" :disabled="busy || (policy.edit && !target)">Save computer</button>
         </div>
       </form>
-      <a id="tailscale-link" href="https://tailscale.com/download" :hidden="!policy.scan"
+      <a id="tailscale-link" href="https://tailscale.com/download" :hidden="!policy.link"
         @click.prevent="service.openTailscale">New to Tailscale?</a>
     </div>
   </dialog>

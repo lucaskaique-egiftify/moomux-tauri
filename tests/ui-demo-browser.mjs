@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process";
 
+let fixtureJSON;
+
 // Shared by the original-UI browser comparison and the phone acceptance.
 // All Git payloads come from the same functions used by the disposable core.
 export function demoBrowserFixture({ desktop = false } = {}) {
-  const fixture = JSON.parse(execFileSync("python3", ["-B", "-c", `
+  fixtureJSON ??= execFileSync("python3", ["-B", "-c", `
 import json, sys
 sys.path.insert(0, "tests")
 import demo_core as d
@@ -15,7 +17,9 @@ for s in d.SESSIONS:
     paths = [s["worktree_path"] + "/" + name for name in d.GIT[sid].files]
     git[sid]["ReadFile"] = {p: d.git_reply("ReadFile", {"id": sid, "path": p})["result"] for p in paths}
 print(json.dumps(dict(sessions=d.SESSIONS, views=d.VIEWS, git=git)))
-`]));
+`]);
+  // Decode a fresh copy for each page; desktop callers and fixtures mutate it.
+  const fixture = JSON.parse(fixtureJSON);
   if (desktop) {
     for (const s of fixture.sessions) {
       s.tmux_session = `original-swift-fixture-${s.id}`;
@@ -70,6 +74,25 @@ export async function installDemoBrowser(page, { desktop = false, projectEmoji =
           "\x1b[32mMoomux terminal trial\x1b[0m\r\nDisposable echo pane. Type to check input and rendering.\r\n\r\n> "));
         return new Promise(() => {});
       }
+      if (method === "conversation") {
+        // One frame with every kind of chat item.
+        const at = (id, role, kind, fields) => ({ id, ts: "2026-12-04T10:00:00Z", role, kind, ...fields });
+        args.frames.onmessage({ reset: true, more: true, items: [
+          at("u:0", "user", "text", { text: "Why does the login test fail on CI only?" }),
+          at("a:0", "assistant", "thinking", { text: "CI runs in UTC. Check the token expiry math." }),
+          at("a:1", "assistant", "text", { text: "Checking the **expiry** check first." }),
+          at("a:2", "assistant", "tool_call", { tool: "Bash", summary: "npm test -- auth.spec.ts", tool_id: "t1",
+            text: '{"command":"npm test -- auth.spec.ts"}' }),
+          at("r:0", "user", "tool_result", { tool_id: "t1", error: true,
+            text: "auth.spec.ts:42 expected 200, got 401\n1 failing" }),
+          at("a:3", "assistant", "tool_call", { tool: "Edit", summary: "src/auth.ts", tool_id: "t2" }),
+          at("r:1", "user", "tool_result", { tool_id: "t2", text: "Updated src/auth.ts" }),
+          at("n:0", "user", "note", { summary: "task-notification", text: "Background build finished." }),
+          at("x:0", "assistant", "unknown", { summary: "server_tool_use", text: "{}" }),
+          at("a:4", "assistant", "text", { text: "Fixed: the check used `<` where it needed `<=`.\n\n- `src/auth.ts:42`\n- tests pass" }),
+        ] });
+        return new Promise(() => {});
+      }
       if (method !== "session_action") return;
       const action = args.action;
       if (action.method === "GhosttyConfig") return {};
@@ -101,6 +124,7 @@ export async function installDemoBrowser(page, { desktop = false, projectEmoji =
       if (action.method === "AgentOptions") return { agents: agents || [
         { name: "claude", thinking: ["high"] }, { name: "codex" },
       ] };
+      if (action.method === "Changes") throw 'unknown method "Changes"';
       throw Error(`Unsupported demo action: ${action.method}`);
     } } };
   }, { fixture, desktop, projectEmoji, agents });
