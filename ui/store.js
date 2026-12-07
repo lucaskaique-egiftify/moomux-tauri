@@ -14,5 +14,7 @@ export const store = shallowReactive({
   pane: null,                                      // the attached terminal pane for `selected`
   showingPaneDetails: false,                       // the phone shows details over a live pane
   folderFirst: localStorage.getItem("folderFirst") === "true",
+  diff: null,                                      // forms.js asks the Changes sheet to show a Diff reply (see DiffSheet.vue)
+  file: { back: "", title: "", status: "", content: "" }, // what the file sheet shows
   dispatch: null,                                  // sessionAction(method, args), set by app.js
 });

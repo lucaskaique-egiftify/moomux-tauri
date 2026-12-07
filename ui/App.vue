@@ -459,33 +459,13 @@
   <p class="error" role="alert"></p>
   <div class="buttons"><button id="cancel-action" autofocus>Cancel</button></div>
 </dialog>
-<dialog id="diff-sheet" class="mac-compact-dialog" aria-label="Changes">
-  <header id="diff-heading">
-    <button id="diff-back" aria-label="Back to changed files" hidden>‹ Changes</button>
-    <h2 id="diff-title">Changes</h2>
-    <button id="diff-reader-more" type="button" aria-label="More" popovertarget="diff-reader-menu" hidden>⋯</button>
-    <div id="diff-reader-menu" popover role="group" aria-label="File review options">
-      <button id="diff-reader-markdown" type="button" hidden>Show Rendered, Before and After</button>
-      <button id="diff-reader-find" type="button" disabled>Find</button>
-    </div>
-  </header>
-  <p id="diff-summary"></p><div id="diff-list" hidden></div><div id="changed-files" role="group" aria-label="Current files"></div><pre id="patch"></pre>
-  <div class="diff-actions">
-    <div class="diff-find" hidden>
-      <input type="search" aria-label="Find in changes" placeholder="Find in changes" autocapitalize="none" spellcheck="false">
-      <div class="diff-find-steps">
-        <button aria-label="Previous Match">↑</button><output aria-live="polite"></output><button aria-label="Next Match">↓</button>
-        <button aria-label="Close find">Done</button>
-      </div>
-    </div>
-    <label hidden><input type="checkbox" id="diff-whitespace"> Hide Whitespace Changes</label>
-    <button id="diff-find-open" hidden>Find</button> <button id="diff-refresh" hidden>Refresh Changes</button> <button data-close>Close</button>
-  </div>
-</dialog>
-<dialog id="file-sheet" class="mac-compact-dialog" aria-labelledby="file-title"><button id="file-back" data-close>‹ Changes</button><h2 id="file-title"></h2><p id="file-status" role="status"></p><pre id="file-content"></pre></dialog>
+<DiffSheet />
+<FileSheet />
 </template>
 
 <script setup>
+import DiffSheet from "./components/DiffSheet.vue";
+import FileSheet from "./components/FileSheet.vue";
 // Native <template> elements hold inert markup in .content; v-html fills that, plain children would not.
 const aboutFrame = '<iframe title="Version and acknowledgements" sandbox src="about.html"></iframe>';
 const terminalKeys = `

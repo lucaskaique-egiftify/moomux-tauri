@@ -1,8 +1,5 @@
 import MarkdownIt from "markdown-it";
-import { renderComparison } from "@afitzgerald/hunkwork-web";
-import "@afitzgerald/hunkwork-web/comparison.css";
 import { mountMarkdownDiagrams } from "./markdown-diagrams.js";
-import { safeCurrentPath } from "./changed-files.js";
 
 export { mountMarkdownDiagrams };
 
@@ -54,53 +51,4 @@ export function revisionText(reply) {
   if (reply.truncated || (reply.data != null && typeof reply.data !== "string")) throw Error("Incomplete file");
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
     .decode(Uint8Array.from(atob(reply.data ?? ""), c => c.charCodeAt(0)));
-}
-
-export function previewMarkdown(file, commit, readBase, readWorktree) {
-  const dialog = document.createElement("dialog");
-  dialog.className = "markdown-revisions";
-  dialog.setAttribute("aria-label", file.path);
-  const title = document.createElement("h2");
-  title.textContent = file.path;
-  const back = document.createElement("button");
-  back.textContent = "‹ Changes";
-  back.onclick = () => dialog.close();
-  const disposers = [];
-  dialog.onclose = () => { disposers.forEach(dispose => dispose()); dialog.remove(); };
-  const comparison = document.createElement("div");
-  const pinned = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(commit || "");
-  const options = { path: file.path, kind: "markdown", renderMarkdown: renderSafeMarkdown,
-    before: { ref: pinned ? commit.slice(0, 12) : "", missing: "Loading…" },
-    after: { ref: "Working tree", missing: "Loading…" } };
-  comparison.innerHTML = renderComparison(options);
-  dialog.append(title, back, comparison);
-  document.body.append(dialog);
-  dialog.showModal();
-  async function side(key, unavailable, read) {
-    const side = options[key];
-    try {
-      if (unavailable) side.missing = unavailable;
-      else {
-        const text = await read();
-        if (text == null) side.missing = "File not present at this commit.";
-        else Object.assign(side, { status: "ready", text });
-      }
-    } catch (error) {
-      side.missing = `Revision unavailable: ${error.message || error}`;
-    }
-    if (!dialog.open) return;
-    // Refresh just this pane; a late reply must not restart the other's diagrams.
-    const template = document.createElement("template");
-    template.innerHTML = renderComparison({ ...options, [key === "before" ? "after" : "before"]: null });
-    const selector = `.file-preview-pane.${key}`;
-    const pane = template.content.querySelector(selector);
-    comparison.querySelector(selector).replaceWith(pane);
-    disposers.push(mountMarkdownDiagrams(pane));
-  }
-  const old = file.previousPath || file.path;
-  side("before",
-    file.addedFile ? "Added file" : !pinned ? "Base commit unavailable" : !safeCurrentPath(old) ? "Invalid base path" : "",
-    () => readBase(old, commit));
-  side("after", !file.currentPath ? "Deleted file" : !readWorktree || !safeCurrentPath(file.currentPath) ? "Worktree unavailable" : "",
-    () => readWorktree(file.currentPath));
 }
