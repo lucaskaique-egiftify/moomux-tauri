@@ -1,7 +1,7 @@
 <script>
 import { shallowRef } from "vue";
 
-// folderControls hands over app.js's callbacks; the mounted sheet fills in `api`.
+// app.js hands over its callbacks; the mounted sheet fills in `api`, which the list's folder headers call.
 export const options = shallowRef(null);
 export const api = {};
 </script>

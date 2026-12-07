@@ -50,13 +50,6 @@ export function installOrganization({ $, mac, phone, canDragOnPhone, state, call
       return {id:el.dataset.sessionId, project:s?.project, folder:s?.folder || ""};
     });
   }
-  function reorderHandle(name) {
-    const handle = document.createElement("button");
-    handle.type = "button";
-    handle.className = "phone-reorder-handle";
-    handle.setAttribute("aria-label", `Reorder ${name}`);
-    return handle;
-  }
   if (phone) {
     let drag, hold;
     function activeDrag() {
@@ -222,7 +215,7 @@ export function installOrganization({ $, mac, phone, canDragOnPhone, state, call
       event.stopImmediatePropagation();
     }, true);
   }
-  let dragSlots, sourceIndex, indicator;
+  let dragSlots, dragRevision, sourceIndex, indicator;
   function clearIndicator() {
     if (indicator) delete indicator.dataset.dropEdge;
     indicator = null;
@@ -245,6 +238,7 @@ export function installOrganization({ $, mac, phone, canDragOnPhone, state, call
     if (!dragId) return;
     if (mac) {
       dragSlots = visibleSlots();
+      dragRevision = state().revision;
       sourceIndex = dragSlots.findIndex(slot => slot.id === dragId);
     }
     event.dataTransfer.setData("text/plain", dragId);
@@ -283,7 +277,7 @@ export function installOrganization({ $, mac, phone, canDragOnPhone, state, call
     clearIndicator();
     const name = destination(event);
     event.target.closest("[data-fold-key]")?.classList.remove("file-target");
-    if (placement && event.dataTransfer.getData("text/plain") === dragId &&
+    if (placement && event.dataTransfer.getData("text/plain") === dragId && state().revision === dragRevision &&
         JSON.stringify(visibleSlots()) === JSON.stringify(dragSlots)) {
       event.preventDefault();
       const id = dragId, project = sessionFor(id).project;
@@ -301,5 +295,5 @@ export function installOrganization({ $, mac, phone, canDragOnPhone, state, call
     dragId = undefined;
     list.querySelector(".file-target")?.classList.remove("file-target");
   });
-  return { ...api, reorderHandle, openNewFolder: id => api.open(id, null, true) };
+  return { ...api, openNewFolder: id => api.open(id, null, true) };
 }

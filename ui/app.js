@@ -1,3 +1,4 @@
+import { watch as watchStore } from "vue";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { ImageAddon } from "@xterm/addon-image";
@@ -32,13 +33,15 @@ import { iphoneConnectionHint, parsePairingLink } from "./pairing.js";
 import { sessionListState } from "./list-state.js";
 import { sessionGroups } from "./list-lenses.js";
 import { listFolds } from "./list-folds.js";
-import { folderControls } from "./folder-controls.js";
+import "./folder-controls.css";
+import "./iphone-editing.css";
+import { options as folderOptions } from "./components/FolderControls.vue";
 import "./usage.css";
 import "./mac-notes.css";
 import { updateUsage } from "./usage.js";
 import { installReleaseNotes } from "./release-notes.js";
-import { applyPalette, knownState, stateIcon, stateLabel } from "./session-state.js";
-import { drawBadge, sessionBadges } from "./session-badges.js";
+import { applyPalette, knownState, stateLabel } from "./session-state.js";
+import { sessionBadges } from "./session-badges.js";
 import { installOrganization } from "./file-reorder.js";
 import { installProjectDrag, orderedProjectNames, projectGroupsInOrder } from "./mac-project-drag.js";
 import "./mac-inspector.css";
@@ -145,18 +148,8 @@ const panes = new Map();
 // refresh or a sidebar visit. Only the explicit Attach button clears this.
 const manualAttach = new Set();
 const manualDetach = new Set(); // The Detach command only: leaving the session forgets it.
-let listSignature;
+let listSignature, listRevision = 0;
 let projectEmoji = Object.create(null);
-
-function addProjectEmoji(heading, project) {
-  const glyph = projectEmoji[project];
-  if (!glyph) return;
-  const icon = document.createElement("span");
-  icon.className = "project-emoji";
-  icon.setAttribute("aria-hidden", "true");
-  icon.textContent = glyph;
-  heading.prepend(icon);
-}
 
 const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -232,8 +225,10 @@ async function runPhoneGit(id, method, fromPane) {
 $("phone-changes").onclick = () => runPhoneGit(store.selected, "Diff");
 $("pane-changes").onclick = () => runPhoneGit(store.selected, "Diff", store.pane);
 $("phone-review").onclick = () => runPhoneGit(store.selected, "Review");
-const lens = $("folder-first");
 const supportsLenses = desktop || phoneClient;
+// Group by Folder needs the core to send a folder layout.
+const folderFirstAvailable = () => supportsLenses && !!store.snapshot.folder_rows?.length;
+const folderFirstOn = () => folderFirstAvailable() && store.folderFirst;
 let refreshListConfig;
 const folds = listFolds(sessionAction, draw, showNotice, () => refreshListConfig(true));
 let phoneBatch;
@@ -244,10 +239,10 @@ const macBatch = macDesktop ? installSessionBatch({
   call: sessionAction, notice: showNotice, hidePane: hidden => store.pane?.hide?.(hidden),
   modeChanged: () => updateSessionCommands?.(),
 }) : null;
-const folderHeader = supportsLenses ? folderControls({
-  $, mac: desktop, state: () => ({ online: store.online && !store.switching, sessions: store.snapshot.sessions, folders: folds.config.folders }),
+if (supportsLenses) folderOptions.value = {
+  mac: desktop, state: () => ({ online: store.online && !store.switching, sessions: store.snapshot.sessions, folders: folds.config.folders }),
   call: sessionAction, refresh: () => refreshListConfig(true), hideSurface: hidden => store.pane?.hide?.(hidden),
-}) : heading => heading;
+};
 function matchesFilter(session, query, archived) {
   return query ? session.name.toLowerCase().includes(query) : Boolean(session.archived) === archived;
 }
@@ -257,9 +252,9 @@ const organization = supportsLenses && installOrganization({
   refreshConfig: () => refreshListConfig(true),
   hideSurface: hidden => store.pane?.hide?.(hidden),
   state() {
-    const query = $("search").value.trim().toLowerCase();
-    const archived = $("archived").checked;
-    return { online: store.online && !store.switching && !store.snapshot.err, host: store.host, snapshot: store.snapshot, folderFirst: lens.checked, config: folds.config,
+    const query = store.search.trim().toLowerCase();
+    const archived = store.archived;
+    return { online: store.online && !store.switching && !store.snapshot.err, host: store.host, snapshot: store.snapshot, folderFirst: folderFirstOn(), config: folds.config, revision: store.list.revision,
       matches: s => matchesFilter(s, query, archived) };
   },
 });
@@ -269,6 +264,7 @@ const sessionEdit = supportsLenses && installSessionEdit({ $, mac: desktop, call
 if (macDesktop) installProjectDrag({
   list: $("sessions"), enabled: () => store.online && !store.switching && !store.snapshot.err && !macBatch.active,
   config: () => folds.config, call: sessionAction, refresh: () => refreshListConfig(true), notice: showNotice,
+  revision: () => store.list.revision,
 });
 const refreshMacMenu = macDesktop && installPilotMenu($("sessions"),
   id => store.online && !store.switching && store.snapshot.sessions?.find(s => s.id === id),
@@ -411,7 +407,7 @@ function runSessionCommand(command, id, value, fromRowMenu = false) {
     case "new": return $("new").click();
     case "refresh": return refreshWorkspace();
     case "sidebar": return toggleSidebar();
-    case "group": return lens.click();
+    case "group": return $("folder-first").click();
     case "show-archived": return $("archived").click();
     case "attach": return openPane(true);
     case "detach": return detachPane();
@@ -436,7 +432,7 @@ function runSessionCommand(command, id, value, fromRowMenu = false) {
 }
 const updateSessionCommands = macDesktop ? installMacSessionCommands(sessionMenuState,
   () => store.pane === panes.get(store.selected) && !store.switching ? store.pane : null, runSessionCommand, showAlert, () => ({
-    about: true, "recent-messages": true, "show-archived": $("archived").checked ? "on" : "off",
+    about: true, "recent-messages": true, "show-archived": store.archived ? "on" : "off",
     ...(innerWidth >= 651 ? { sidebar: true } : {}),
     ...(store.snapshot.folder_rows?.length ? { group: store.folderFirst ? "project" : "folder" } : {}),
     ...(store.switching ? {} : { computer: true, refresh: true }),
@@ -453,25 +449,18 @@ if (macDesktop) document.addEventListener("keydown", event => {
   event.preventDefault();
   if (!event.repeat) organization.move(store.selected, event.key === "ArrowUp" ? -1 : 1);
 });
-const folderProjects = $("folder-projects");
-folderProjects.checked = localStorage.getItem("showFolderProjects") === "true";
-folderProjects.onchange = () => {
-  localStorage.setItem("showFolderProjects", String(folderProjects.checked));
-  draw();
-};
-lens.onchange = () => {
-  store.folderFirst = lens.checked;
-  localStorage.setItem("folderFirst", String(store.folderFirst));
-  draw();
-};
+// The list's inputs are bound to the store (Sidebar.vue, SettingsSheet.vue); a change redraws at once.
+watchStore(() => store.folderProjects, on => { localStorage.setItem("showFolderProjects", String(on)); draw(); }, { flush: "sync" });
+watchStore(() => store.folderFirst, on => { localStorage.setItem("folderFirst", String(on)); draw(); }, { flush: "sync" });
+watchStore([() => store.search, () => store.archived], draw, { flush: "sync" });
 if (macDesktop) {
-  lens.setAttribute("aria-keyshortcuts", "Meta+Shift+F");
+  $("folder-first").setAttribute("aria-keyshortcuts", "Meta+Shift+F");
   document.addEventListener("keydown", event => {
     if (window.webkit?.messageHandlers?.moomuxSessionMenu ||
         event.key.toLowerCase() !== "f" || !event.metaKey || !event.shiftKey || event.altKey || event.ctrlKey ||
-        event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]") || lens.disabled) return;
+        event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]") || !folderFirstAvailable()) return;
     event.preventDefault();
-    lens.click();
+    $("folder-first").click();
   });
 }
 // A selected session leaves the list interactive in the wide phone layout.
@@ -749,10 +738,10 @@ function draw() {
     connection.setAttribute("aria-expanded", String(aside.classList.contains("show-status")));
   }
   details();
-  const query = $("search").value.trim().toLowerCase();
+  const query = store.search.trim().toLowerCase();
   const projects = new Map();
   for (const s of store.snapshot.sessions || []) {
-    if (!matchesFilter(s, query, $("archived").checked)) continue;
+    if (!matchesFilter(s, query, store.archived)) continue;
     if (!projects.has(s.project)) projects.set(s.project, []);
     const view = store.snapshot.views[s.id];
     const badges = sessionBadges(s, view, supportsLenses, phoneClient);
@@ -760,171 +749,56 @@ function draw() {
     projects.get(s.project).push({
       id: s.id, name: s.name, state: supportsLenses ? knownState(view?.state) : view?.state || "unknown",
       stateHelp: stateLabel(view), showDetails: phoneClient && canAttach(view),
-      pinned: Boolean(s.pinned), archived: Boolean(s.archived), subgroup: s.folder || "",
-      badges,
-      plain: phoneClient && phoneProjects?.[s.project]?.kind === "plain",
+      pinned: Boolean(s.pinned), subgroup: s.folder || "", badges,
     });
   }
-  lens.disabled = !supportsLenses || !store.snapshot.folder_rows?.length;
-  lens.checked = !lens.disabled && store.folderFirst;
-  folderProjects.disabled = phoneClient && !lens.checked;
+  const folderFirst = folderFirstOn();
   organization?.update?.();
   if (sessionEdit) sessionEdit.update();
-  const emptyFolders = lens.checked && !query ? folds.emptyFolders(store.snapshot.sessions || []) : [];
-  const orderedProjects = supportsLenses && !lens.checked ? projectGroupsInOrder(projects, folds.config) : projects;
-  const layout = sessionGroups(orderedProjects, supportsLenses && store.snapshot.rows, lens.checked && store.snapshot.folder_rows, emptyFolders, folderProjects.checked);
-  const groups = folds.prepare(layout, lens.checked, supportsLenses && !query);
+  const emptyFolders = folderFirst && !query ? folds.emptyFolders(store.snapshot.sessions || []) : [];
+  const orderedProjects = supportsLenses && !folderFirst ? projectGroupsInOrder(projects, folds.config) : projects;
+  const layout = sessionGroups(orderedProjects, supportsLenses && store.snapshot.rows, folderFirst && store.snapshot.folder_rows, emptyFolders, store.folderProjects);
+  const groups = folds.prepare(layout, folderFirst, supportsLenses && !query);
   updateListState({ online: store.online, failed: watchDisconnects > 0, sessionCount: store.snapshot.sessions?.length || 0,
-    hasRows: projects.size > 0, query, archived: $("archived").checked });
-  const signature = JSON.stringify([store.selected, groups, lens.checked, projectEmoji, store.online, folds.pending, !!query]);
-  if (signature === listSignature) {
-    macBatch?.refresh();
-    phoneBatch?.refresh();
-    updateSessionCommands?.();
-    if (macDesktop) refreshMacMenu();
-    refreshPhoneRowMenu?.();
-    return;
-  }
-  listSignature = signature;
+    hasRows: projects.size > 0, query, archived: store.archived });
   if (macDesktop) updateSidebarSteps(groups);
-  const phoneGroups = phoneListToolbar && groups.length ? document.createElement("div") : null;
-  if (phoneGroups) {
-    phoneGroups.className = "phone-list-groups";
-    phoneGroups.classList.toggle("folder-first", lens.checked);
+  // A drag started on an older list must not commit: Vue keeps row nodes across updates, so node identity no longer shows a change.
+  const signature = JSON.stringify([store.selected, groups, folderFirst, projectEmoji, store.online, folds.pending, !!query]);
+  if (signature !== listSignature) {
+    listSignature = signature;
+    listRevision++;
   }
-  const items = phoneGroups || document.createDocumentFragment();
-  for (const { name: groupName, sessions, kind, folded, subkind, subgroups } of groups) {
-    const heading = document.createElement("h2");
-    heading.textContent = groupName;
-    if (supportsLenses && kind === "project") {
-      heading.draggable = macDesktop && store.online;
-      heading.dataset.dragProject = groupName;
-    }
-    if (kind === "project") addProjectEmoji(heading, groupName);
-    if (supportsLenses) folds.disclosure(heading, kind, groupName, "", folded, sessions.length, !store.online || !!query);
-    const header = folderHeader(heading, kind, groupName, "");
-    if (phoneClient && store.online && kind === "project") header.append(organization.reorderHandle(groupName));
-    items.append(header);
-    if (folded) continue;
-    let previousSubgroup = "";
-    let container = items;
-    for (const { id, name, state, stateHelp, showDetails, pinned, subgroup, badges } of sessions) {
-      // Keep separate runs separate: gathering all members would move rows.
-      if (subgroup !== previousSubgroup) {
-        previousSubgroup = subgroup;
-        container = items;
-        if (subgroup) {
-          container = document.createElement("div");
-          container.className = "session-folder";
-          if (kind === "folder") container.classList.add("in-folder");
-          container.setAttribute("role", "group");
-          container.setAttribute("aria-label", subgroup);
-          const title = document.createElement("h3");
-          title.textContent = subgroup;
-          if (lens.checked) addProjectEmoji(title, subgroup);
-          if (supportsLenses) folds.disclosure(title, subkind, subgroup, groupName, subgroups[subgroup].folded,
-            subgroups[subgroup].count, !store.online || !!query);
-          container.append(folderHeader(title, subkind, subgroup, groupName));
-          items.append(container);
-        }
-      }
-      if (subgroups[subgroup]?.folded) continue;
-      // A linked Mac row has separate, keyboard-operable controls for its
-      // name and links. Its background still selects and drags as before.
-      const linked = macDesktop && badges.some(badge => badge.url);
-      const row = document.createElement(linked ? "div" : "button");
-      if (linked) row.tabIndex = -1;
-      row.className = "row";
-      // Rows under a folder indent one column, so their icons sit under the folder's name.
-      if (kind === "folder" || (subgroup && subkind === "folder")) row.classList.add("in-folder");
-      if (supportsLenses && store.online) {
-        row.draggable = true;
-        row.dataset.sessionId = id;
-      }
-      row.setAttribute("aria-current", String(id === store.selected));
-      row.setAttribute("aria-label", `${name}: ${state}${pinned ? ", pinned" : ""}`);
-      const dot = supportsLenses ? stateIcon(state, stateHelp) : document.createElement("span");
-      if (!supportsLenses) dot.className = `dot ${state}`;
-      const label = document.createElement(linked ? "button" : "span");
-      label.className = "name";
-      label.textContent = name;
-      row.append(dot, label);
-      if (pinned) {
-        const pin = document.createElement("span");
-        pin.className = "row-pin";
-        pin.title = "Pinned";
-        row.append(pin);
-      }
-      if (macDesktop && store.online) {
-        row.setAttribute("aria-haspopup", "menu");
-        row.setAttribute("aria-keyshortcuts", "Shift+F10 ContextMenu");
-      }
-      if (refreshPhoneRowMenu && store.online) row.setAttribute("aria-keyshortcuts", "Shift+F10 ContextMenu");
-      row.onclick = event => {
-        if (macDesktop && (event.metaKey || event.shiftKey) && store.online) return macBatch.pick(id, event.shiftKey);
-        // A phone row is a direct request for its terminal when the session is live.
-        if (!(macDesktop && event.ctrlKey)) selectSession(id, { explicit: phoneClient });
-      };
-      // Swift's DoubleClickCatcher: attach a live session, or start a parked one.
-      if (macDesktop) row.ondblclick = event => {
-        if (event.metaKey || event.shiftKey || event.ctrlKey || macBatch.active || !store.online) return;
-        selectSession(id);
-        if (store.selected === id && !store.pane && !parkedLaunch) $("attach").click();
-      };
-      if (badges.length) row.setAttribute("aria-description", badges.map(badge => badge.label || badge.title).join(", "));
-      if (linked) {
-        for (const attr of ["aria-label", "aria-current", "aria-description", "aria-haspopup", "aria-keyshortcuts"]) {
-          if (row.hasAttribute(attr)) label.setAttribute(attr, row.getAttribute(attr));
-        }
-        row.onkeydown = event => {
-          if (event.target === row && ["Enter", " "].includes(event.key)) {
-            event.preventDefault();
-            row.click();
-          }
-        };
-      }
-      for (const badge of badges) row.append(drawBadge(badge, openRowTag));
-      if (phoneClient && store.online) {
-        const group = document.createElement("div");
-        group.className = "session-with-details";
-        group.append(row);
-        if (showDetails) {
-          const detailsButton = document.createElement("button");
-          detailsButton.className = "row-details";
-          detailsButton.textContent = "Details";
-          detailsButton.setAttribute("aria-label", `Details for ${name}`);
-          detailsButton.onclick = () => selectSession(id, { detailsOnly: true });
-          group.append(detailsButton);
-        }
-        if (refreshPhoneRowMenu) {
-          const more = document.createElement("button");
-          more.type = "button";
-          more.className = "phone-row-more";
-          more.textContent = "⋯";
-          more.setAttribute("aria-label", `Actions for ${name}`);
-          more.setAttribute("aria-haspopup", "menu");
-          more.setAttribute("aria-expanded", "false");
-          group.append(more);
-        }
-        group.append(organization.reorderHandle(name));
-        container.append(group);
-      } else {
-        container.append(row);
-      }
-    }
-  }
-  const focusedHeader = document.activeElement?.dataset.foldKey;
-  $("sessions").replaceChildren(items);
+  store.list = {
+    revision: listRevision,
+    groups, emoji: projectEmoji, folderFirst, wrap: phoneListToolbar && groups.length > 0,
+    online: store.online, actionable: store.online && !store.switching, searching: !!query, pending: folds.pending,
+    lensDisabled: !folderFirstAvailable(), lensChecked: folderFirst, folderProjectsDisabled: phoneClient && !folderFirst,
+  };
+}
+// SessionList.vue has rendered: the helpers that query its rows catch up.
+store.listRendered = () => {
   macBatch?.refresh();
   phoneBatch?.refresh();
   updateSessionCommands?.();
   if (macDesktop) refreshMacMenu();
   refreshPhoneRowMenu?.();
-  if (focusedHeader) {
-    const match = [...$("sessions").querySelectorAll(".list-disclosure")].find(el => el.dataset.foldKey === focusedHeader);
-    match?.focus({ preventScroll: true });
-  }
-}
+};
+store.rowActions = {
+  click(event, id) {
+    if (macDesktop && (event.metaKey || event.shiftKey) && store.online) return macBatch.pick(id, event.shiftKey);
+    // A phone row is a direct request for its terminal when the session is live.
+    if (!(macDesktop && event.ctrlKey)) selectSession(id, { explicit: phoneClient });
+  },
+  // Swift's DoubleClickCatcher: attach a live session, or start a parked one.
+  dblclick(event, id) {
+    if (event.metaKey || event.shiftKey || event.ctrlKey || macBatch.active || !store.online) return;
+    selectSession(id);
+    if (store.selected === id && !store.pane && !parkedLaunch) $("attach").click();
+  },
+  details: id => selectSession(id, { detailsOnly: true }),
+  toggle: folds.toggle,
+  openTag: openRowTag,
+};
 
 async function watch() {
   const snapshots = new Channel();
@@ -1487,7 +1361,6 @@ $("settings-renderer").textContent = supportsGhostty
   : "This build includes xterm.js only.";
 renderer.onchange = () => localStorage.setItem("macTerminalRenderer", renderer.value);
 $("detach").onclick = () => detachPane();
-$("search").oninput = draw;
 function focusSearch() {
   if (desktop) showSidebar();
   if (!$("search").getClientRects().length) document.body.classList.remove("selected");
@@ -1508,7 +1381,6 @@ if (desktop) {
     focusSearch();
   }, { capture: true });
 }
-$("archived").onchange = draw;
 function returnToList() {
   phoneNavigation++;
   closePane();
@@ -1639,6 +1511,7 @@ if (phoneListToolbar) {
     options.hidePopover();
     menu.focus();
   });
+  const folderProjects = $("folder-projects");
   const folderProjectsLabel = folderProjects.closest("label");
   folderProjectsLabel.replaceChildren(folderProjects, " Projects in Folders");
   options.querySelector("#lens-control").after(folderProjectsLabel);
@@ -1724,14 +1597,10 @@ if (phoneListToolbar) {
   archivedChip.setAttribute("aria-label", "Archived Only is on. Turn off");
   archivedChip.onclick = () => {
     // Toggle quietly: a bubbling change would close the list options and focus its menu button.
-    $("archived").checked = false;
-    syncArchivedChip();
-    draw();
+    store.archived = false;
     $("search").focus();
   };
-  const syncArchivedChip = () => { archivedChip.hidden = !$("archived").checked; };
-  $("archived").addEventListener("change", syncArchivedChip);
-  syncArchivedChip();
+  watchStore(() => store.archived, on => { archivedChip.hidden = !on; }, { immediate: true, flush: "sync" });
   $("sessions").before(archivedChip);
   updatePhoneComputerTitle();
 }

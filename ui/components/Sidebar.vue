@@ -14,19 +14,19 @@
       </Teleport>
     </header>
     <div class="filters">
-      <input id="search" type="search" placeholder="Find a session" aria-label="Find a session">
+      <input id="search" type="search" placeholder="Find a session" aria-label="Find a session" v-model="store.search">
       <Teleport to=".mac-toolbar-actions" :disabled="!desktop" defer>
-        <label id="lens-control" :hidden="!(desktop || phoneClient)"><input id="folder-first" type="checkbox" disabled> Group by Folder</label>
+        <label id="lens-control" :hidden="!(desktop || phoneClient)"><input id="folder-first" type="checkbox" :disabled="store.list.lensDisabled" :checked="store.list.lensChecked" @change="store.folderFirst = $event.target.checked"> Group by Folder</label>
       </Teleport>
       <Teleport to=".mac-toolbar-actions" :disabled="!desktop" defer>
-        <label><input id="archived" type="checkbox"> Archived Only</label>
+        <label><input id="archived" type="checkbox" v-model="store.archived"> Archived Only</label>
       </Teleport>
       <Teleport v-if="desktop" to=".mac-toolbar-actions" defer>
         <span ref="refreshSlot"></span>
       </Teleport>
     </div>
     <ListState />
-    <nav id="sessions" aria-label="Sessions"></nav>
+    <SessionList />
     <AgentUsage />
     <footer><span id="status" role="status">Connecting…</span>
       <Teleport to="#mac-workspace-menu" :disabled="!desktop" defer>
@@ -54,6 +54,7 @@ import { store } from "../store.js";
 import { openNotesHistory } from "../release-notes.js";
 import AgentUsage from "./AgentUsage.vue";
 import ListState from "./ListState.vue";
+import SessionList from "./SessionList.vue";
 import ReleaseNotes from "./ReleaseNotes.vue";
 
 const refreshSlot = useTemplateRef("refreshSlot");
