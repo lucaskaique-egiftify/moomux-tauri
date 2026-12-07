@@ -19,6 +19,7 @@ import "./mac-projects.css";
 import "./mac-project-drag.css";
 import "./session-state.css";
 import "./phone-settings.css";
+import { android, desktop, macDesktop, phoneClient } from "./platform.js";
 import { phoneUsesGhostty } from "./phone-settings.js";
 import { installKeybar } from "./keybar.js";
 import { savedPhoneTerminalSize, phoneTerminalFont, installPhoneTerminalSize } from "./phone-terminal-size.js";
@@ -71,8 +72,6 @@ const $ = id => document.getElementById(id);
 const notices = mountRecentMessages($("recent-messages-root"), () => store.pane);
 const updateListState = sessionListState($("list-state"), () => sessionAction("Config"), draw,
   window.moomuxDesktop && /\bMacintosh\b/.test(navigator.userAgent) ? () => openDesktopSettings() : undefined);
-const desktop = !!window.moomuxDesktop;
-const macDesktop = desktop && /\bMacintosh\b/.test(navigator.userAgent);
 // The desktop styles retain their original selector. AppKit-only layout and
 // native integrations are gated separately.
 document.documentElement.classList.toggle("mac-settings", desktop);
@@ -163,8 +162,6 @@ const iosClient = ios && !desktop;
 const swiftImport = macDesktop || iosClient
   ? importSwiftSettings(invoke).then(changed => { if (changed) location.reload(); return changed; }, () => false)
   : Promise.resolve(false);
-const android = !desktop && /\bAndroid\b/i.test(navigator.userAgent);
-const phoneClient = iosClient || android;
 const updateParkedPicker = (desktop || phoneClient) &&
   installParkedAttach($("attach"), sessionAction, launchParked, phoneClient);
 const nativePhone = iosClient && !!window.moomuxPhoneRefresh;
@@ -2174,7 +2171,7 @@ function focusCreatedSession() {
     return;
   }
   // The watch can deliver the new row before or after the Create reply.
-  if ($("settings-sheet").open || $("phone-settings").open) return;
+  if ($("settings-sheet").open || $("phone-settings")?.open) return;
   if (!store.snapshot.views[pendingCreatedId]?.state || !store.snapshot.sessions?.some(s => s.id === pendingCreatedId)) return;
   const id = pendingCreatedId;
   pendingCreatedId = null;

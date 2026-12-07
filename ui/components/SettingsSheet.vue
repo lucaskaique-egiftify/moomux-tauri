@@ -7,8 +7,7 @@ import { autofocusNewSession, mergeRightLinks, settingsHooks as hooks } from "..
 import { core, load, moveProject, projectNames, hiddenModelCount, saveTheme, saveVisibility, savePreference, syncCore } from "../mac-core-settings.js";
 import PairCore from "./PairCore.vue";
 
-const desktop = !!window.moomuxDesktop;
-const macDesktop = desktop && /\bMacintosh\b/.test(navigator.userAgent);
+import { desktop, macDesktop, phoneClient } from "../platform.js";
 const remember = (key, value) => localStorage.setItem(key, String(value));
 const root = document.documentElement;
 
@@ -183,12 +182,12 @@ onMounted(() => {
         <p>Turn off an agent to hide it from session pickers on this core. At least one agent must stay visible.</p>
       </details>
       <label title="Turns manual reordering off"><input id="sort-recent" v-model="core.sortRecent" type="checkbox" @change="desktop && savePreference('SetSortRecentFirst', $event.target.checked)"> Sort Sessions by Last Opened</label>
-      <label title="The starting state of the new-session form’s send toggle"><input id="send-first" v-model="core.sendFirst" type="checkbox" @change="desktop && savePreference('SetAutoSubmitDefault', $event.target.checked)"> Send First Prompt by Default</label>
-      <label title="Open a shell beside the agent in new sessions unless the project overrides it"><input id="terminal-pane" v-model="core.terminalPane" type="checkbox" @change="desktop && savePreference('SetTerminalPane', $event.target.checked)"> Include a Terminal Pane</label>
+      <label v-if="!phoneClient" title="The starting state of the new-session form’s send toggle"><input id="send-first" v-model="core.sendFirst" type="checkbox" @change="desktop && savePreference('SetAutoSubmitDefault', $event.target.checked)"> Send First Prompt by Default</label>
+      <label v-if="!phoneClient" title="Open a shell beside the agent in new sessions unless the project overrides it"><input id="terminal-pane" v-model="core.terminalPane" type="checkbox" @change="desktop && savePreference('SetTerminalPane', $event.target.checked)"> Include a Terminal Pane</label>
       <div id="hidden-models-row" title="Models left out of the model pickers">Hidden Models <span id="hidden-model-count">{{ hiddenModelCount }}</span><button type="button" id="choose-models" :disabled="!core.agents" @click="core.modelsOpen = true">Choose…</button></div>
       <p id="visibility-status" role="status">{{ core.visibilityStatus }}</p>
     </fieldset>
-      <label><input id="autofocus-new" v-model="autofocus" type="checkbox" aria-describedby="autofocus-help" @change="remember('autoFocusNewSession', $event.target.checked)"> Open New Sessions</label>
+      <label v-if="!phoneClient"><input id="autofocus-new" v-model="autofocus" type="checkbox" aria-describedby="autofocus-help" @change="remember('autoFocusNewSession', $event.target.checked)"> Open New Sessions</label>
     </fieldset>
     <p class="settings-caption" id="autofocus-help">Off leaves the sidebar selection where it was.</p></div>
     <div class="settings-section" id="desktop-tools-settings" :hidden="!macDesktop"><h3>Tools</h3>
@@ -196,7 +195,7 @@ onMounted(() => {
       <label>Diff tool executable<input id="diff-tool-path" placeholder="None" spellcheck="false"></label>
       <label>Diff tool arguments (one per line)<textarea id="diff-tool-args" rows="2" spellcheck="false"></textarea></label>
       <p>Enter an absolute executable path or command name. The selected local worktree is passed as the final argument.</p>
-      <label><input id="mergeright-links" v-model="mergeRight" type="checkbox" @change="remember('mergeRightLinks', $event.target.checked)"> Open PRs in MergeRight</label>
+      <label v-if="!phoneClient"><input id="mergeright-links" v-model="mergeRight" type="checkbox" @change="remember('mergeRightLinks', $event.target.checked)"> Open PRs in MergeRight</label>
       <p>Open GitHub pull requests and Asana task links from session details in MergeRight when installed.</p>
     </fieldset></div>
     <div v-if="macDesktop" class="settings-section"><h3>Keyboard</h3><fieldset aria-label="Keyboard"><div class="settings-row settings-row-actions">
@@ -208,7 +207,7 @@ onMounted(() => {
     <section id="settings-appearance-pane" aria-label="Appearance" :hidden="category !== 'settings-appearance-pane'">
     <div class="settings-section"><h3>Appearance</h3>
       <fieldset aria-label="Appearance">
-        <label class="settings-row">Appearance<select id="app-appearance" v-model="colorMode" aria-label="Appearance" @change="desktop && setAppearance($event.target.value)">
+        <label v-if="!phoneClient" class="settings-row">Appearance<select id="app-appearance" v-model="colorMode" aria-label="Appearance" @change="desktop && setAppearance($event.target.value)">
           <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
         </select></label>
       </fieldset>
@@ -229,7 +228,7 @@ onMounted(() => {
             <label><input v-model="side" type="radio" name="sidebar-position" value="right" @change="remember('sidebarOnRight', 'true')"><span>Right</span></label>
           </div>
         </div>
-        <label class="settings-row"><input id="list-emoji" v-model="emoji" type="checkbox" @change="remember('showProjectEmoji', $event.target.checked)"> Show Project Emoji</label>
+        <label v-if="!phoneClient" class="settings-row"><input id="list-emoji" v-model="emoji" type="checkbox" @change="remember('showProjectEmoji', $event.target.checked)"> Show Project Emoji</label>
         <label class="settings-row"><input id="folder-projects" type="checkbox"> Projects in Folders</label>
       </fieldset>
       <p class="settings-caption">Font and size set the whole sidebar, headers included; Side puts it on either edge of the window. These settings apply to this app. Projects in Folders applies when the list is grouped by folder.</p>

@@ -57,7 +57,7 @@
 </template>
 
 <script setup>
-import { nextTick, reactive, ref, shallowRef } from "vue";
+import { nextTick, onMounted, reactive, ref, shallowRef } from "vue";
 import { store } from "../store.js";
 import { confirmInDialog } from "../pilot-confirmation.js";
 
@@ -333,4 +333,22 @@ async function commitAction({ method, id, name, identity }) {
 }
 
 Object.assign(f, { openManage, askAction });
+
+// The phone details view keeps its own action buttons in App.vue; wire them here.
+// app.js installs the forms after mount, so the handlers check f.phoneGit when clicked.
+onMounted(() => {
+  for (const [id, method, key] of [["detail-pin", "SetSessionPinned", "pinned"], ["detail-protect", "SetSessionProtected", "protected"], ["detail-archive", "SetSessionArchived", "archived"]]) {
+    const button = document.getElementById(id);
+    button.onclick = async () => {
+      const current = f.phoneGit && f.selection();
+      if (!current || !f.reviewTarget(current.id) || button.disabled) return;
+      button.disabled = true;
+      try { await f.call(method, { id: current.id, on: !f.reviewTarget(current.id)[key] }); }
+      catch (e) { f.notice(String(e)); }
+      finally { button.disabled = false; }
+    };
+  }
+  document.getElementById("detail-park").onclick = () => f.phoneGit && askAction("KillTmux", f.selection());
+  document.getElementById("detail-delete").onclick = () => f.phoneGit && askAction("DeleteSession", f.selection());
+});
 </script>

@@ -101,7 +101,7 @@
   </section>
 </main>
 <div id="recent-messages-root"></div>
-<PhoneSettings />
+<PhoneSettings v-if="phoneClient" />
 <SettingsSheet />
 <HiddenModelsSheet />
 <ProjectSheet />
@@ -125,6 +125,7 @@ import FileSheet from "./components/FileSheet.vue";
 import SessionEditSheet from "./components/SessionEditSheet.vue";
 import OrganizeSheet from "./components/OrganizeSheet.vue";
 import FolderControls from "./components/FolderControls.vue";
+import { phoneClient } from "./platform.js";
 import PhoneSettings from "./components/PhoneSettings.vue";
 import SettingsSheet from "./components/SettingsSheet.vue";
 import HiddenModelsSheet from "./components/HiddenModelsSheet.vue";
