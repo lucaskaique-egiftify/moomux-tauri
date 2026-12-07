@@ -4,8 +4,7 @@
   "scripts": {
     "dev": "cargo tauri dev --config src-tauri/tauri.dev.conf.json",
     "test:ui": "npm run build && node --test --test-concurrency=4 tests/*.test.mjs",
-    "build": "npm run build:vue && esbuild ui/app.js --bundle --loader:.svg=dataurl --loader:.ttf=file --outdir=dist && node -e \"require('node:fs').copyFileSync('ui/index.html','dist/index.html')\" && node tools/build-about.mjs && node tools/build-mermaid.mjs",
-    "build:vue": "vite build"
+    "build": "vite build && node tools/build-about.mjs && node tools/build-mermaid.mjs"
   },
   "dependencies": {
     "@afitzgerald/hunkwork-web": "https://github.com/afitzgerald/hunkwork/releases/download/v0.1.0/afitzgerald-hunkwork-web-0.1.0.tgz",
@@ -21,7 +20,6 @@
   "devDependencies": {
     "@mermaid-js/tiny": "12.4.0",
     "@vitejs/plugin-vue": "6.1.1",
-    "esbuild": "0.25.12",
     "glass-controls": "file:../glass-controls",
     "playwright-core": "1.65.1",
     "reka-ui": "2.11.0",

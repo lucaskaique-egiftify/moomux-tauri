@@ -1,42 +1,34 @@
-// Builds the Vue screens and the shared glass-controls into ui/vendor/row-menu/.
-// The esbuild step in `npm run build` then folds them into dist/app.js.
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { resolve } from "node:path";
+// Builds the whole app into dist/. tools/build-about.mjs and tools/build-mermaid.mjs add their pages after.
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 
-const root = fileURLToPath(new URL(".", import.meta.url));
-const screens = resolve(root, "ui/screens");
-const controls = createRequire(import.meta.url).resolve("glass-controls");
+const root = fileURLToPath(new URL("ui", import.meta.url));
 
 export default defineConfig({
   root,
+  base: "./",
   define: { "import.meta.dev": "false" },
   // A linked local package must not bring its own copies.
   resolve: { dedupe: ["vue", "reka-ui"] },
   plugins: [vue(), {
-    name: "emit-tokens-css",
-    generateBundle() {
-      this.emitFile({ type: "asset", fileName: "tokens.css", source: readFileSync(resolve(controls, "../tokens.css")) });
-    },
+    // The UI tests open dist/index.html from a file: URL, where Chrome refuses module scripts.
+    // Emit one classic script instead; `defer` keeps the run-after-parse order of a trailing script.
+    name: "classic-script",
+    enforce: "post",
+    transformIndexHtml: html => html.replace(' type="module" crossorigin', " defer").replace(' crossorigin href', " href"),
   }],
   build: {
-    outDir: resolve(root, "ui/vendor/row-menu"),
+    outDir: fileURLToPath(new URL("dist", import.meta.url)),
     emptyOutDir: true,
     modulePreload: false,
-    minify: "esbuild",
+    minify: false,
+    // Inline SVG marks like esbuild's dataurl loader did; fonts stay files.
+    assetsInlineLimit: file => file.endsWith(".svg"),
+    cssCodeSplit: false,
     license: { fileName: "LICENSE.md" },
     rollupOptions: {
-      input: {
-        menu: controls,
-        "snippet-editor": resolve(screens, "snippet-editor-entry.js"),
-        "recent-messages": resolve(screens, "recent-messages-entry.js"),
-        computers: resolve(screens, "computers-entry.js"),
-      },
-      preserveEntrySignatures: "strict",
-      output: { entryFileNames: "[name].js", chunkFileNames: "chunks/[name]-[hash].js" },
+      output: { format: "iife", inlineDynamicImports: true, entryFileNames: "app.js", assetFileNames: file => file.names[0].endsWith(".css") ? "app.css" : "[name]-[hash][extname]" },
     },
   },
 });

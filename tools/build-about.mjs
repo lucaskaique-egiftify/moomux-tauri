@@ -6,8 +6,12 @@ const json = path => JSON.parse(read(path));
 const escape = text => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const section = (name, text) => `<details><summary>${escape(name)}</summary><pre>${escape(text)}</pre></details>`;
 const license = read("LICENSE");
+// Vite lists every bundled package in dist/LICENSE.md; keep the ones the loop below did not already cover.
+const rowMenuNotices = () => read("dist/LICENSE.md").split(/^(?=## )/m)
+  .filter(block => !listed.has(block.match(/^## (\S+)/)?.[1] ?? "")).join("");
 const config = json("src-tauri/tauri.conf.json");
 const sections = [section("Moomux and terminal palettes", license)];
+const listed = new Set();
 for (const [path, entry] of Object.entries(json("package-lock.json").packages)) {
   // The Mermaid build tool also copies this dev dependency's renderer into dist.
   // A link entry points at another entry in this lockfile, which carries the details.
@@ -23,11 +27,12 @@ for (const [path, entry] of Object.entries(json("package-lock.json").packages)) 
       + "\n\n" + license.slice(license.indexOf("Permission is hereby granted"));
   }
   if (!text) throw Error(`Missing notices for ${basename(path)}`);
+  listed.add(pkg.name);
   sections.push(section(`${pkg.name} ${entry.version} · ${pkg.license}`, text));
 }
 sections.push(section("Symbols Nerd Font Mono (Nerd Fonts 3.4.0) · MIT", read("ui/fonts/SymbolsNerdFont-LICENSE.txt")));
 sections.push(section("Apple native components", read("ui/apple-native-notices.txt")));
-sections.push(section("Row menu dependencies", read("ui/vendor/row-menu/LICENSE.md")));
+sections.push(section("Bundled web dependencies", rowMenuNotices()));
 if (process.env.MOOMUX_BUNDLE_GHOSTTY === "1") {
   const directory = "native/ghostty";
   sections.push(

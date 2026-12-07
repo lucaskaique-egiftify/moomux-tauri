@@ -1,4 +1,4 @@
-@import "./vendor/row-menu/tokens.css";
+@import "glass-controls/tokens.css";
 :root { color-scheme: light dark; font: 14px -apple-system, system-ui, sans-serif; --edge: color-mix(in srgb, CanvasText 17%, transparent); --muted: color-mix(in srgb, CanvasText 65%, Canvas); }
 * { box-sizing: border-box }
 body { margin: 0; color: CanvasText; background: Canvas }

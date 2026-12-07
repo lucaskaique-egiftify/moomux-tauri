@@ -1,8 +1,8 @@
 import "./snippet-reorder.css";
 import "./prompt-snippets.css";
 import { confirmInDialog } from "./pilot-confirmation.js";
-import { mountPhoneRowMenu } from "./vendor/row-menu/menu.js";
-import { mountSnippetEditor } from "./vendor/row-menu/snippet-editor.js";
+import { mountPhoneRowMenu } from "glass-controls";
+import { mountSnippetEditor } from "./screens/snippet-editor-entry.js";
 
 const skills = new Set(["/kill", "/tag", "/reseed", "/spawn"]);
 // Foundation's .whitespaces includes U+200B as well as space separators and tab.

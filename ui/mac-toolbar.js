@@ -1,5 +1,5 @@
 import "./mac-toolbar.css";
-import { mountToolbarRefresh } from "./vendor/row-menu/menu.js";
+import { mountToolbarRefresh } from "glass-controls";
 
 export function installDesktopToolbar($, refreshWorkspace, macDesktop) {
   const sidebar = $("sessions").closest("aside");

@@ -1,4 +1,4 @@
-import { createRowMenu } from "./vendor/row-menu/menu.js";
+import { createRowMenu } from "glass-controls";
 
 export function installPilotMenu(list, sessionFor, itemsFor, notice, setOcclusions,
   { phone = false, menu = createRowMenu() } = {}) {
