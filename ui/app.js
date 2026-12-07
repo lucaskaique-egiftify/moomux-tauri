@@ -1587,7 +1587,7 @@ if (phoneListToolbar) {
   const refreshSlot = document.createElement("span");
   recent.before(refreshSlot);
   mountToolbarRefresh(refreshSlot, {
-    id: "phone-refresh", label: "Refresh Sessions", onClick: refreshWorkspace,
+    id: "phone-refresh", label: "Refresh Sessions", "aria-label": "Refresh Sessions", onClick: refreshWorkspace,
   });
   installPullRefresh($("sessions"), refreshWorkspace, () => refreshingWorkspace);
   // A visible sign that Archived Only is on; the Mac tints its toolbar button instead.

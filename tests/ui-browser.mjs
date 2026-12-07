@@ -19,6 +19,10 @@ export async function gotoStoredApp(page, { csp = false } = {}) {
   await page.goto(`${origin}/index.html`);
 }
 
+// Resolves once every animation under the element has finished (a no-op under reduced motion).
+export const settled = locator => locator.evaluate(el =>
+  Promise.all(el.getAnimations({ subtree: true }).map(animation => animation.finished)));
+
 // Use an installed browser; running the UI suite needs no native app, SDK,
 // emulator, or downloaded Playwright browser.
 export async function launchBrowser({ firstLaunch = false, swiftImport = false } = {}) {
@@ -29,7 +33,9 @@ export async function launchBrowser({ firstLaunch = false, swiftImport = false }
     close: () => browser.close(),
     contexts: () => browser.contexts(),
     async newPage(options) {
-      const page = await browser.newPage(options);
+      // Menus and sheets animate open (glass-controls motion tokens). Reduced motion lands them at once,
+      // so geometry checks see final positions; the package's own contracts cover the animation.
+      const page = await browser.newPage({ reducedMotion: "reduce", ...options });
       // Keep the suite off the network: the Mac update check sees no release.
       // A test's own route for the same URL is registered later, so it wins.
       await page.route("https://api.github.com/**", route => route.fulfill({ status: 404, body: "{}" }));

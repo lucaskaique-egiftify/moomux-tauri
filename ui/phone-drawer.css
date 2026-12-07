@@ -1,7 +1,7 @@
 /* iOS-style drawer (phone-drawer.js): bottom sheet, large rounded top, grab handle. */
 .ios dialog.phone-drawer {
   overscroll-behavior: contain; overflow-x: hidden;
-  transition: translate .22s ease-out;
+  transition: translate var(--chrome-duration) var(--chrome-ease);
 }
 /* Sheets that were centered cards become bottom drawers. */
 .ios :is(#chooser, #about-sheet, #notice-history, #select-sheet).phone-drawer {

@@ -39,7 +39,7 @@ function positionPhoneAlert() {
 async function open(id, wantTags = false) {
   const { lookup, call, hideSurface } = options.value;
   const s = lookup(id);
-  if (!s || draft.value) return;
+  if (!s || (draft.value && sheet.value.open)) return;
   const withAgent = mac.value && !wantTags;
   const current = draft.value = { id, tags: wantTags, name: s.name, agent: s.agent || "claude",
     dangerous: !!s.dangerous, ticket: s.ticket || "", pr: s.pr || "" };
@@ -80,6 +80,8 @@ async function open(id, wantTags = false) {
 }
 
 function onClose() {
+  // A close event that lands after the sheet reopened belongs to the previous edit.
+  if (sheet.value.open) return;
   window.visualViewport?.removeEventListener("resize", positionPhoneAlert);
   window.visualViewport?.removeEventListener("scroll", positionPhoneAlert);
   draft.value = null;

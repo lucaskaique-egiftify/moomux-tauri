@@ -37,10 +37,9 @@ button { cursor: pointer }
 #phone-connection.connecting { display: grid; place-items: center; min-width: 44px; padding: 0; color: inherit }
 #phone-connection.connecting::before {
   content: ""; width: 18px; height: 18px; border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-top-color: currentColor; border-radius: 50%; box-sizing: border-box; animation: phone-spin .8s linear infinite;
+  border-top-color: currentColor; border-radius: 50%; box-sizing: border-box; animation: phone-spin calc(var(--chrome-spin-duration) * .8) linear infinite;
 }
 @keyframes phone-spin { to { transform: rotate(360deg) } }
-@media (prefers-reduced-motion: reduce) { #phone-connection.connecting::before { animation-duration: 3s } }
 .phone-list > footer { flex: none; min-height: 0; padding: 4px 16px; border: 0 }
 .phone-list:not(.show-status) > footer {
   position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%);

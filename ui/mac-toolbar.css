@@ -186,7 +186,6 @@ html.mac-settings { overscroll-behavior: none }
 .mac-settings #mac-busy span:last-child { overflow: hidden; text-overflow: ellipsis; max-width: 160px }
 .mac-spinner {
   flex: none; width: 10px; height: 10px; border: 1.5px solid color-mix(in srgb, currentColor 30%, transparent);
-  border-top-color: currentColor; border-radius: 50%; animation: mac-spin .8s linear infinite;
+  border-top-color: currentColor; border-radius: 50%; animation: mac-spin calc(var(--chrome-spin-duration) * .8) linear infinite;
 }
 @keyframes mac-spin { to { transform: rotate(360deg) } }
-@media (prefers-reduced-motion: reduce) { .mac-spinner { animation-duration: 3s } }
