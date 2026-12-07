@@ -101,30 +101,7 @@
   </section>
 </main>
 <div id="recent-messages-root"></div>
-<dialog id="phone-settings" aria-labelledby="phone-settings-title">
-  <header>
-    <button id="phone-settings-back" hidden>Back</button>
-    <h2 id="phone-settings-title">Settings</h2>
-    <form method="dialog"><button autofocus data-close>Done</button></form>
-  </header>
-  <div class="phone-settings-body">
-    <section id="phone-settings-root">
-      <button id="phone-agent-settings" class="destination">Agents &amp; Models</button>
-      <fieldset id="phone-new-defaults"><legend>New Sessions</legend></fieldset>
-      <p>Opening new sessions is a device preference. The prompt and terminal pane defaults are shared on <span class="settings-computer"></span>.</p>
-      <fieldset id="phone-device-prefs"><legend>This Device</legend></fieldset>
-      <fieldset id="phone-renderer-prefs" hidden>
-        <legend>Terminal Renderer</legend>
-        <label><input id="phone-use-ghostty" type="checkbox" role="switch" aria-describedby="phone-renderer-help">Use Ghostty</label>
-        <p id="phone-renderer-help">Turn off to use xterm.js. Both use the same colors, from the Ghostty config file on the computer. Applies the next time you open a terminal.</p>
-      </fieldset>
-      <button id="list-usage-settings" class="destination" type="button">Usage Settings</button>
-    </section>
-    <section id="phone-settings-agents" hidden></section>
-    <p id="phone-settings-message" role="status"></p>
-    <button id="phone-settings-retry" hidden>Reload Shared Settings</button>
-  </div>
-</dialog>
+<PhoneSettings />
 <dialog id="settings-sheet" aria-label="Settings">
   <form method="dialog">
     <nav id="settings-categories" aria-label="Settings categories">
@@ -486,6 +463,7 @@
 </template>
 
 <script setup>
+import PhoneSettings from "./components/PhoneSettings.vue";
 // Native <template> elements hold inert markup in .content; v-html fills that, plain children would not.
 const aboutFrame = '<iframe title="Version and acknowledgements" sandbox src="about.html"></iframe>';
 const terminalKeys = `

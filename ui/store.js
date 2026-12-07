@@ -14,5 +14,9 @@ export const store = shallowReactive({
   pane: null,                                      // the attached terminal pane for `selected`
   showingPaneDetails: false,                       // the phone shows details over a live pane
   folderFirst: localStorage.getItem("folderFirst") === "true",
+  phoneSettings: null,                             // asks the phone Settings screen to open: "root" or "agents"
+  phoneGhostty: false,                             // the phone has the native Ghostty renderer
+  deviceDefaults: null,                            // { autofocusNewSession, mergeRightLinks } from mac-settings.js; importing it here would reorder the CSS
+  computerName: null,                              // computerName(target), set by app.js
   dispatch: null,                                  // sessionAction(method, args), set by app.js
 });
