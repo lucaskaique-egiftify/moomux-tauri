@@ -130,7 +130,7 @@ for (const colorScheme of ["light", "dark"]) {
     assert.equal(await selectedComputer(), "Demo Mac");
     pendingRefusal = false;
     await other.tap();
-    await page.waitForFunction(() => document.querySelector("#computer").textContent === "Studio");
+    await page.waitForFunction(() => document.querySelector("#computer")?.textContent === "Studio");
     await title.click();
     assert.equal(await selectedComputer(), `Studio (${alternate})`);
     assert.deepEqual(endpointChanges, [alternate, alternate]);
@@ -140,7 +140,7 @@ for (const colorScheme of ["light", "dark"]) {
     const manualEndpoint = "workshop.example:8765";
     await input.fill(manualEndpoint);
     await save.tap();
-    await page.waitForFunction(endpoint => document.querySelector("#computer").textContent === endpoint, manualEndpoint);
+    await page.waitForFunction(endpoint => document.querySelector("#computer")?.textContent === endpoint, manualEndpoint);
     assert.deepEqual(endpointChanges, [alternate, alternate, manualEndpoint]);
 
     const lastHost = await page.evaluate(() => {
