@@ -418,42 +418,9 @@
   </div>
   <button data-close type="button">Close</button>
 </dialog>
-<dialog id="edit-session-sheet" class="mac-compact-dialog" aria-labelledby="edit-session-title">
-  <form id="apple-session-fields">
-    <h2 id="edit-session-title"></h2>
-    <div id="edit-identity"><label><span>Name</span><input name="name" placeholder="Name" autocapitalize="none"></label>
-      <div id="edit-agent-fields"><div class="edit-agent-row"><label for="session-agent">Agent</label><select id="session-agent" name="agent"></select></div>
-        <label><input type="checkbox" name="dangerous"> Skip permission prompts</label>
-      </div>
-    </div>
-    <p id="edit-session-help" hidden>Renaming also renames the tmux session. A new agent takes effect the next time this session is opened — the one already running keeps what it was launched with.</p>
-    <div id="edit-tag-fields"><label><span>Ticket URL</span><input name="ticket" placeholder="Ticket URL" autocapitalize="none"></label>
-      <label><span>PR URL</span><input name="pr" placeholder="PR URL" autocapitalize="none"></label></div>
-    <p class="error" role="alert"></p>
-    <button type="button" id="cancel-session-edit">Cancel</button><button id="save-session-edit">Save</button>
-  </form>
-</dialog>
-<dialog id="organize-sheet" class="mac-compact-dialog" aria-labelledby="organize-title">
-  <h2 id="organize-title"></h2>
-  <label>Move to folder<select id="organize-folder"></select></label>
-  <div id="phone-folder-menu" hidden></div>
-  <label id="new-session-folder-field" hidden><span>Name</span><input id="new-session-folder" autocapitalize="none"></label>
-  <button id="organize-file">Move to folder</button>
-  <div id="move-controls" class="buttons"><button id="move-up">Move Up</button><button id="move-down">Move Down</button></div>
-  <p id="organize-error" class="error" role="alert"></p><button id="organize-close">Close</button>
-</dialog>
-<dialog id="folder-controls" class="mac-compact-dialog" aria-labelledby="folder-title">
-  <h2 id="folder-title"></h2>
-  <p id="folder-scope"></p>
-  <div id="folder-commands" class="buttons wrap">
-    <button id="folder-rename">Rename…</button><button id="folder-archive">Archive All</button>
-    <button id="folder-unarchive">Unarchive All</button><button id="folder-delete">Delete folder</button>
-  </div>
-  <form id="folder-form" hidden>
-    <label><span>Name</span><input id="folder-name" required></label><button id="folder-save"></button>
-  </form>
-  <p id="folder-error" class="error" role="alert"></p><button id="folder-close">Close</button>
-</dialog>
+<SessionEditSheet />
+<OrganizeSheet />
+<FolderControls />
 <dialog id="action-confirmation" class="mac-compact-dialog" aria-labelledby="action-title" aria-describedby="action-status">
   <h2 id="action-title"></h2><p id="action-status" role="status"></p>
   <p class="error" role="alert"></p>
@@ -466,6 +433,9 @@
 <script setup>
 import DiffSheet from "./components/DiffSheet.vue";
 import FileSheet from "./components/FileSheet.vue";
+import SessionEditSheet from "./components/SessionEditSheet.vue";
+import OrganizeSheet from "./components/OrganizeSheet.vue";
+import FolderControls from "./components/FolderControls.vue";
 // Native <template> elements hold inert markup in .content; v-html fills that, plain children would not.
 const aboutFrame = '<iframe title="Version and acknowledgements" sandbox src="about.html"></iframe>';
 const terminalKeys = `
