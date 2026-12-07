@@ -127,6 +127,8 @@ async function openPhone(t, platform, { legacy = false, cleanAhead = false, many
       }
       if (unsupported) throw 'unknown method "Changes"';
       if (request.kind === core.fail) throw readError;
+      // A core older than the two-commit request.
+      if (request.kind === "range" && core.noRange) throw "Unknown changes request.";
       if (core.empty.includes(request.kind)) return request.kind === "working"
         ? { ok: true, patch: "" } : { commits: [], more: false };
       switch (request.kind) {
@@ -373,6 +375,24 @@ for (const platform of Object.keys(phones)) {
     await sheet.getByRole("button", { name: /Fix the trailhead coordinates/ }).tap();
     await sheet.getByRole("heading", { name: "Fix the trailhead coordinates" }).waitFor();
     assert.equal((await reads()).at(-1).args.request.kind, "commit");
+  });
+}
+
+for (const platform of Object.keys(phones)) {
+  test(`${platform}: a core without two-commit compare explains it and hides Compare commits`, async t => {
+    const { page, sheet, button, open } = await openPhone(t, platform);
+    await open();
+    await page.evaluate(() => { changesCore.noRange = true; });
+    await button("History").tap();
+    await button("Compare commits").tap();
+    await sheet.getByRole("button", { name: /Add a printable route map/ }).tap();
+    await sheet.getByRole("button", { name: /Check the bus timetable/ }).tap();
+    await sheet.getByText("The Moomux core on this computer can’t compare two commits yet. Update it there to use Compare commits.").waitFor();
+    assert.equal(await sheet.getByText("Unknown changes request.").count(), 0);
+    await button("Back to commits").tap();
+    await sheet.getByRole("button", { name: /Fix the trailhead coordinates/ }).waitFor();
+    assert.equal(await button("Compare commits").count(), 0);
+    assert.equal(await button("Cancel compare").count(), 0);
   });
 }
 

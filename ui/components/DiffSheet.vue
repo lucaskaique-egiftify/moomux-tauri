@@ -57,6 +57,7 @@ const statusError = ref(false);
 const basis = ref("");
 const commitRows = shallowRef([]);
 const comparing = ref(false);      // History: tap two commits to see what changed between them
+const rangeUnsupported = ref(false); // The connected core rejected a two-commit request; hide Compare commits
 const picked = shallowRef(null);   // the first commit tapped while comparing
 const commitMessage = ref("");
 const olderHidden = ref(true);
@@ -631,7 +632,15 @@ function loadCommit() {
   setStatus("Loading commit…");
   const range = commit.value.range;
   run(() => readChanges(target.value.id, range ? { kind: "range", from: range[0].hash, to: range[1].hash } :
-    { kind: "commit", hash: commit.value.hash }), data => {
+    { kind: "commit", hash: commit.value.hash }).catch(error => {
+    // A core older than the two-commit request answers with its generic refusal.
+    if (range && /unknown changes request/i.test(error?.message ?? error)) {
+      rangeUnsupported.value = true;
+      comparing.value = false;
+      throw Error("The Moomux core on this computer can’t compare two commits yet. Update it there to use Compare commits.");
+    }
+    throw error;
+  }), data => {
     setStatus("");
     return showPatch(data);
   });
@@ -720,6 +729,7 @@ function open(session, snapshot, focus) {
   wrap.value = readDiffPreferences().wrap;
   hideWhitespace.value = localStorage.getItem("hidesWhitespaceChanges") === "true";
   source.value = commit.value = listPosition = undefined;
+  rangeUnsupported.value = false;
   stopComparing();
   legacyComparison = false;
   generation.value = connection();
@@ -846,7 +856,7 @@ onMounted(() => {
   </nav>
   <section id="phone-diff-history" aria-label="Commits" :hidden="!inCommitList">
     <p id="phone-diff-basis">{{ basisText }}</p>
-    <button id="phone-diff-compare" type="button" :hidden="!commitRows.length" @click="comparing ? stopComparing() : (comparing = true)">{{ comparing ? "Cancel compare" : "Compare commits" }}</button>
+    <button id="phone-diff-compare" type="button" :hidden="!commitRows.length || rangeUnsupported" @click="comparing ? stopComparing() : (comparing = true)">{{ comparing ? "Cancel compare" : "Compare commits" }}</button>
     <div id="phone-diff-commits" ref="commitsEl">
       <button v-for="info in commitRows" :key="info.hash" type="button" :data-hash="info.hash"
         :aria-pressed="comparing ? String(picked?.hash === info.hash) : null" @click="tapCommit(info)">
