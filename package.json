@@ -7,7 +7,7 @@
     "build": "vite build && node tools/build-about.mjs && node tools/build-mermaid.mjs"
   },
   "dependencies": {
-    "@afitzgerald/hunkwork-web": "https://github.com/afitzgerald/hunkwork/releases/download/v0.1.0/afitzgerald-hunkwork-web-0.1.0.tgz",
+    "@afitzgerald/hunkwork-web": "https://github.com/afitzgerald/hunkwork/releases/download/v0.2.0/afitzgerald-hunkwork-web-0.2.0.tgz",
     "@xterm/addon-clipboard": "0.1.0",
     "@xterm/addon-fit": "0.10.0",
     "@xterm/addon-image": "0.8.0",
