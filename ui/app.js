@@ -12,10 +12,13 @@ import "./iphone-sheets.css";
 import "./mac-dialogs.css";
 import { mountRecentMessages } from "./screens/recent-messages-entry.js";
 import { installForms } from "./forms.js";
+import "./mac-settings.css";
+import "./mac-sidebar-filters.css";
 import { autofocusNewSession, installDesktopSettings, mergeRightLinks } from "./mac-settings.js";
-import { installCoreSettings } from "./mac-core-settings.js";
+import "./mac-projects.css";
+import "./mac-project-drag.css";
+import "./session-state.css";
 import { installPhoneSettings, phoneUsesGhostty } from "./phone-settings.js";
-import { installMacPairing } from "./mac-pair.js";
 import { installKeybar } from "./keybar.js";
 import { savedPhoneTerminalSize, phoneTerminalFont, installPhoneTerminalSize } from "./phone-terminal-size.js";
 import { terminalThemes } from "./phone-terminal-theme.js";
@@ -33,13 +36,13 @@ import { installReleaseNotes } from "./release-notes.js";
 import { applyPalette, knownState, stateIcon, stateLabel } from "./session-state.js";
 import { drawBadge, sessionBadges } from "./session-badges.js";
 import { installOrganization } from "./file-reorder.js";
-import { installProjectDrag, projectGroupsInOrder } from "./mac-project-drag.js";
+import { installProjectDrag, orderedProjectNames, projectGroupsInOrder } from "./mac-project-drag.js";
 import { checkWords, copyText, installMacInspector, webTag } from "./mac-inspector.js";
 import { installMacSessionCommands, sessionShortcutAllowed, workspaceMenuOpen } from "./mac-session-commands.js";
 import { installPilotMenu } from "./pilot-row-menu.js";
 import { createRowMenu, mountPhoneRowMenu } from "glass-controls";
 import { confirmInDialog } from "./pilot-confirmation.js";
-import { installBaseBranchBlame, installMacAlert } from "./mac-refusals.js";
+import { installBaseBranchBlame, showMacAlert } from "./mac-refusals.js";
 import { installSessionEdit } from "./session-edit.js";
 import { activateMacTerminalLink, installMacTerminalLinks, macTerminalFileReader } from "./mac-terminal-links.js";
 import { installMacTerminalDrop, uploadDroppedFile } from "./mac-terminal-drop.js";
@@ -79,8 +82,6 @@ function readThemes() {
   return themeCatalogue ??= sessionAction("Themes").then(reply =>
     Array.isArray(reply?.themes) ? reply.themes.filter(t => t?.name) : []).catch(() => []);
 }
-const updateCoreSettings = desktop ? installCoreSettings(sessionAction, readThemes,
-  macDesktop && !store.host && window.moomuxLocalSocket ? () => invoke("choose_project_folder") : null) : null;
 const openTag = url => invoke("open_inspector_tag", {url, mergeRight:mergeRightLinks()});
 const openRowTag = macDesktop && (url => openTag(url).catch(error => showNotice(String(error))));
 const macMenu = macDesktop && createRowMenu();
@@ -129,10 +130,6 @@ async function reviewSession(id) {
 }
 const localSocket = !!window.moomuxLocalSocket;
 let parkedLaunch = null;
-const updateDesktopConnection = desktop ? installMacPairing({
-  local: localSocket && !store.host, host: store.host, call: sessionAction, choose: chooseComputer,
-  macDesktop,
-}) : null;
 let watchRetry = 0;
 let phoneNotices;
 let updatePhoneSettings;
@@ -253,7 +250,7 @@ const updateUsage = supportsLenses ? installUsage($, desktop, () => ({
 let refreshListConfig;
 const folds = listFolds(sessionAction, draw, showNotice, () => refreshListConfig(true));
 let phoneBatch;
-const showAlert = macDesktop ? installMacAlert(hidden => store.pane?.hide?.(hidden)) : null;
+const showAlert = macDesktop ? showMacAlert : null;
 if (macDesktop) installBaseBranchBlame($("create-sheet"));
 const macBatch = macDesktop ? installSessionBatch({
   list: $("sessions"), state: () => ({online: store.online && !store.switching && !store.snapshot.err, snapshot: store.snapshot, folders: folds.config.folders, selected: store.selected}),
@@ -861,9 +858,7 @@ function draw() {
     connection.setAttribute("aria-label", state);
     connection.setAttribute("aria-expanded", String(aside.classList.contains("show-status")));
   }
-  updateCoreSettings?.(store.online && !store.switching);
   updatePhoneSettings?.();
-  updateDesktopConnection?.(store.online && !store.switching);
   details();
   const query = $("search").value.trim().toLowerCase();
   const projects = new Map();
@@ -2136,11 +2131,12 @@ function showNotice(message, options) { notices.show(message, options); }
 $("recent-messages").hidden = !desktop && !phoneListToolbar;
 $("recent-messages").onclick = notices.open;
 let pendingCreatedId, attachWhenLive;
-const openDesktopSettings = desktop ? installDesktopSettings(hidden => store.pane?.hide(hidden), focusCreatedSession,
-  macDesktop ? () => invoke("list_font_families") : null, () => {
-    updateCoreSettings(store.online && !store.switching);
-    updateDesktopConnection(store.online && !store.switching);
-  }, macDesktop ? updateWaitingMenuEmoji : null) : null;
+const openDesktopSettings = desktop ? installDesktopSettings({
+  onClose: focusCreatedSession, readThemes, applyPalette, orderedProjectNames, chooseComputer,
+  readFamilies: macDesktop ? () => invoke("list_font_families") : null,
+  chooseProjectFolder: macDesktop && !store.host && window.moomuxLocalSocket ? () => invoke("choose_project_folder") : null,
+  updateWaitingMenuEmoji: macDesktop ? updateWaitingMenuEmoji : null,
+}) : null;
 function focusCreatedSession() {
   // The Create reply can beat the snapshot where tmux is up, so the new
   // session opens parked on details. Attach once it goes live, if still there.

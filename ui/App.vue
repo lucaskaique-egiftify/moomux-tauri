@@ -125,189 +125,10 @@
     <button id="phone-settings-retry" hidden>Reload Shared Settings</button>
   </div>
 </dialog>
-<dialog id="settings-sheet" aria-label="Settings">
-  <form method="dialog">
-    <nav id="settings-categories" aria-label="Settings categories">
-      <button type="button" aria-controls="settings-projects-pane" aria-current="true"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 15.5v-11h6l2 2h8v9z"/></svg>Projects</button>
-      <button type="button" aria-controls="settings-general-pane"><span aria-hidden="true">⚙︎</span>General</button>
-      <button type="button" aria-controls="settings-appearance-pane"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m8 11 7-8c1-1 3 0 2 2l-7 8zM9 13c-1-2-4-2-4 1 0 1-1 2-3 2 3 2 8 1 7-3z"/></svg>Appearance</button>
-      <button type="button" aria-controls="settings-terminal-pane"><svg aria-hidden="true" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="m5 7 3 3-3 3m5 0h4"/></svg>Terminal</button>
-    </nav>
-    <div id="settings-content">
-    <p id="core-settings-status" role="status"></p>
-    <button id="retry-core-settings" type="button" hidden>Reload core settings</button>
-    <section id="settings-projects-pane" aria-label="Projects">
-    <fieldset id="project-settings" aria-label="Projects on this core" hidden>
-      <div id="settings-project" role="radiogroup" aria-label="Project"></div>
-      <p class="empty-projects">No projects. Add a repository to get started.</p>
-      <div class="buttons">
-        <button id="project-add" type="button" aria-label="Add project…"><span aria-hidden="true">＋</span> Add</button>
-        <button id="project-edit" type="button" aria-label="Edit project…">Edit</button>
-        <button id="project-remove" type="button" aria-label="Remove project…">Remove</button>
-        <button id="project-up" type="button" aria-label="Move project up" title="Move project up">↑</button>
-        <button id="project-down" type="button" aria-label="Move project down" title="Move project down">↓</button>
-      </div>
-      <p id="project-status" role="status"></p>
-      <p>Removing a project only drops it from moomux’s config. Nothing on disk is touched, and its sessions have to be deleted first.</p>
-    </fieldset>
-    </section>
-    <section id="settings-general-pane" aria-label="General" hidden>
-    <div class="settings-section"><h3>Core</h3>
-    <fieldset aria-label="Core">
-      <div class="settings-row"><span>Host</span><span class="settings-value" id="core-host-name"></span></div>
-      <div class="settings-row"><span>Port</span><span class="settings-value" id="core-port-number"></span></div>
-      <div class="settings-row core-connection-row"><span>Connected to</span><span class="settings-value" id="core-endpoint"></span></div>
-      <div class="settings-row settings-row-actions">
-      <button id="change-core" type="button">Change core…</button>
-      <button id="pair-iphone" type="button">Pair iPhone…</button>
-      </div>
-      <p id="pair-progress" role="status" hidden></p>
-      <section id="mac-pair-result" hidden>
-        <img id="mac-pair-qr" alt="Pairing QR code">
-        <p id="mac-pair-link"></p>
-        <p id="mac-pair-owner"></p>
-      </section>
-    </fieldset>
-    <p class="settings-caption" id="pair-help"></p></div>
-    <div class="settings-section" id="usage-settings" hidden><h3>Agent usage</h3>
-      <fieldset aria-label="Agent usage">
-        <label class="settings-row">Quota display<select id="quota-display"><option value="used">Used</option><option value="free">Free</option></select></label>
-        <div class="settings-row" id="usage-advice"></div>
-        <div class="settings-row" id="usage-install" hidden><code id="usage-command"></code> <button type="button" id="copy-usage-command">Copy</button></div>
-      </fieldset>
-      <p class="settings-caption">Claude and Codex quota and local token totals, in the toolbar. Codex requires agent-usage 0.1.3 or later.</p>
-    </div>
-    <div class="settings-section"><h3>Sessions</h3>
-    <fieldset aria-label="Sessions">
-    <fieldset id="core-session-settings" aria-label="Sessions on this core" hidden>
-      <details id="hidden-agents"><summary>Hidden Agents</summary>
-        <div id="agent-visibility"></div>
-        <p>Turn off an agent to hide it from session pickers on this core. At least one agent must stay visible.</p>
-      </details>
-      <label title="Turns manual reordering off"><input id="sort-recent" type="checkbox"> Sort Sessions by Last Opened</label>
-      <label title="The starting state of the new-session form’s send toggle"><input id="send-first" type="checkbox"> Send First Prompt by Default</label>
-      <label title="Open a shell beside the agent in new sessions unless the project overrides it"><input id="terminal-pane" type="checkbox"> Include a Terminal Pane</label>
-      <div id="hidden-models-row" title="Models left out of the model pickers">Hidden Models <span id="hidden-model-count"></span><button type="button" id="choose-models">Choose…</button></div>
-      <p id="visibility-status" role="status"></p>
-    </fieldset>
-      <label><input id="autofocus-new" type="checkbox" aria-describedby="autofocus-help"> Open New Sessions</label>
-    </fieldset>
-    <p class="settings-caption" id="autofocus-help">Off leaves the sidebar selection where it was.</p></div>
-    <div class="settings-section" id="desktop-tools-settings"><h3>Tools</h3>
-    <fieldset aria-label="Tools">
-      <label>Diff tool executable<input id="diff-tool-path" placeholder="None" spellcheck="false"></label>
-      <label>Diff tool arguments (one per line)<textarea id="diff-tool-args" rows="2" spellcheck="false"></textarea></label>
-      <p>Enter an absolute executable path or command name. The selected local worktree is passed as the final argument.</p>
-      <label><input id="mergeright-links" type="checkbox"> Open PRs in MergeRight</label>
-      <p>Open GitHub pull requests and Asana task links from session details in MergeRight when installed.</p>
-    </fieldset></div>
-    </section>
-    <section id="settings-appearance-pane" aria-label="Appearance" hidden>
-    <div class="settings-section"><h3>Appearance</h3>
-      <fieldset aria-label="Appearance">
-        <label class="settings-row">Appearance<select id="app-appearance" aria-label="Appearance">
-          <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
-        </select></label>
-      </fieldset>
-      <p class="settings-caption">System follows this computer’s light or dark setting. This setting applies to this app, and to terminal themes that have a light and a dark variant.</p>
-    </div>
-    <div class="settings-section"><h3>Session List</h3>
-      <fieldset aria-label="Session List">
-        <label class="settings-row">Font<select id="list-font-family" aria-label="Font"><option value="">System</option></select></label>
-        <div class="settings-row"><span>Text Size: <output id="list-font-size-value"></output> pt</span>
-          <div class="settings-stepper" role="group" aria-label="Text size">
-            <button type="button" aria-label="Increase text size" data-size-step="1">⌃</button>
-            <button type="button" aria-label="Decrease text size" data-size-step="-1">⌄</button>
-          </div>
-        </div>
-        <div class="settings-row"><span id="settings-side-label">Side</span>
-          <div id="sidebar-side" class="settings-segments" role="radiogroup" aria-labelledby="settings-side-label">
-            <label><input type="radio" name="sidebar-position" value="left"><span>Left</span></label>
-            <label><input type="radio" name="sidebar-position" value="right"><span>Right</span></label>
-          </div>
-        </div>
-        <label class="settings-row"><input id="list-emoji" type="checkbox"> Show Project Emoji</label>
-        <label class="settings-row"><input id="folder-projects" type="checkbox"> Projects in Folders</label>
-      </fieldset>
-      <p class="settings-caption">Font and size set the whole sidebar, headers included; Side puts it on either edge of the window. These settings apply to this app. Projects in Folders applies when the list is grouped by folder.</p>
-    </div>
-    <div class="settings-section" id="menu-bar-settings"><h3>Menu Bar</h3>
-      <fieldset aria-label="Menu Bar">
-        <label class="settings-row"><input id="menu-bar-emoji" type="checkbox"> Show Project Emoji <span class="settings-accessible">in Menu Bar</span></label>
-      </fieldset>
-      <p class="settings-caption">Separate from the session list’s switch. With it off, each waiting session is shown as project · name.</p>
-    </div>
-    <div class="settings-section" id="core-theme-settings" hidden><h3>Theme</h3>
-      <fieldset><label class="settings-row">Theme<select id="core-theme" aria-label="Theme"></select></label></fieldset>
-      <p class="settings-caption">The session palette is shared with the terminal UI.</p>
-    </div>
-    </section>
-    <section id="settings-terminal-pane" aria-label="Terminal" hidden>
-      <div class="settings-section"><h3>Terminal renderer</h3>
-      <fieldset aria-label="Terminal renderer">
-        <label class="settings-row">Renderer<select id="renderer" aria-label="Terminal renderer">
-          <option value="web">xterm.js (default)</option><option value="native">Ghostty</option>
-        </select></label>
-      </fieldset>
-      <p class="settings-caption" id="settings-renderer"></p></div>
-      <div class="settings-section" id="terminal-colors"><h3>Terminal Colors</h3>
-        <p class="settings-caption">Every renderer uses the same colors. They come from the Ghostty config file on the connected computer, so you do not need Ghostty installed or selected. The theme, colors, palette, cursor, minimum contrast and background opacity all apply to xterm.js too. Write <code>theme = light:Name,dark:Name</code> to follow Appearance.</p>
-      </div>
-      <div class="settings-section" id="ghostty-preferences" hidden>
-        <fieldset aria-label="Ghostty configuration">
-          <div class="settings-row"><span>Config</span><span id="ghostty-config-paths" class="settings-value"></span></div>
-          <div class="settings-row" id="ghostty-config-reveal-row" hidden><button id="ghostty-config-reveal" type="button">Reveal in Finder</button></div>
-          <div class="settings-row" id="ghostty-config-ignored-row" hidden><span>Ignored</span>
-            <div class="settings-value"><div id="ghostty-config-ignored" class="ghostty-diagnostic"></div>
-              <small>Ghostty rejected these; the rest of the config loaded.</small>
-            </div>
-          </div>
-          <p id="ghostty-config-issue" class="ghostty-diagnostic" role="status" hidden></p>
-        </fieldset>
-        <p class="settings-caption">The Ghostty renderer reads this file on this Mac, for colors and its other settings. When another computer is connected, xterm.js uses that computer’s file. Changes apply after restarting Moomux. Use a Nerd Font to display icons in prompts and status lines.</p>
-      </div>
-    </section>
-    </div>
-    <div class="buttons"><button>Done</button></div>
-  </form>
-</dialog>
-<dialog id="hidden-models-sheet" class="mac-compact-dialog" aria-label="Hidden models">
-  <fieldset id="model-visibility" aria-label="Model visibility"></fieldset>
-  <p role="status" id="model-settings-status"></p>
-  <form method="dialog" class="buttons"><button>Done</button></form>
-</dialog>
-<dialog id="project-sheet" class="mac-compact-dialog" aria-labelledby="project-title">
-  <h2 id="project-title"></h2>
-  <form id="project-form">
-    <fieldset id="project-fields">
-      <div class="project-field-group">
-        <div class="project-path-row">
-          <label><span>Repo path</span><input name="repo" aria-label="Repo path on the core" required placeholder="~/src/example"></label>
-          <button type="button" id="project-choose" hidden>Choose…</button>
-        </div>
-        <label><span>Name</span><input name="name" aria-label="Project name" placeholder="From the folder"></label>
-        <label data-git-project><span>Base branch</span><input name="base_branch" placeholder="main"></label>
-      </div>
-      <div class="project-field-group">
-        <label><input type="checkbox" name="dangerous"> Skip permission prompts</label>
-      </div>
-      <details class="project-field-group" id="project-options">
-        <summary>More options</summary>
-        <label data-git-project><span>Branch prefix</span><input name="branch_prefix" placeholder="Optional, e.g. work/"></label>
-        <label data-git-project><input type="checkbox" name="no_worktree"> One folder, no worktrees</label>
-        <label><span>Emoji</span><input name="emoji" aria-label="Project emoji" placeholder="None"></label>
-      </details>
-    </fieldset>
-    <p id="project-message" role="status"></p>
-    <div class="buttons wrap">
-      <button type="button" id="project-cancel">Cancel</button>
-      <button type="submit" id="project-submit">Save</button>
-      <button type="button" id="project-init" hidden>Init a git repo</button>
-      <button type="button" id="project-plain" hidden>Add as plain folder</button>
-      <button type="button" id="project-confirm-remove" hidden>Remove project</button>
-    </div>
-  </form>
-</dialog>
+<SettingsSheet />
+<HiddenModelsSheet />
+<ProjectSheet />
+<MacAlert />
 <div id="phone-computer-menu" popover></div>
 <div id="computers-root"></div>
 <dialog id="create-sheet" class="mac-compact-dialog" aria-labelledby="create-title">
@@ -486,6 +307,10 @@
 </template>
 
 <script setup>
+import SettingsSheet from "./components/SettingsSheet.vue";
+import HiddenModelsSheet from "./components/HiddenModelsSheet.vue";
+import ProjectSheet from "./components/ProjectSheet.vue";
+import MacAlert from "./components/MacAlert.vue";
 // Native <template> elements hold inert markup in .content; v-html fills that, plain children would not.
 const aboutFrame = '<iframe title="Version and acknowledgements" sandbox src="about.html"></iframe>';
 const terminalKeys = `

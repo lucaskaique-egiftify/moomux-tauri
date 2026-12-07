@@ -1,0 +1,277 @@
+<script setup>
+import { computed, onMounted, reactive, ref, watch, watchEffect } from "vue";
+import { store } from "../store.js";
+import { appearanceSetting, setAppearance } from "../appearance.js";
+import { installSidebarResize } from "../mac-sidebar-resize.js";
+import { autofocusNewSession, mergeRightLinks, settingsHooks as hooks } from "../mac-settings.js";
+import { core, load, moveProject, projectNames, hiddenModelCount, saveTheme, saveVisibility, savePreference, syncCore } from "../mac-core-settings.js";
+import PairCore from "./PairCore.vue";
+
+const desktop = !!window.moomuxDesktop;
+const macDesktop = desktop && /\bMacintosh\b/.test(navigator.userAgent);
+const remember = (key, value) => localStorage.setItem(key, String(value));
+const root = document.documentElement;
+
+const sheet = ref();
+const content = ref();
+const open = ref(false);
+const category = ref("settings-projects-pane");
+const connected = computed(() => store.online && !store.switching);
+let previousFocus;
+
+// This device's preferences. The Mac sidebar reads them through root styles.
+const autofocus = ref(autofocusNewSession());
+const mergeRight = ref(mergeRightLinks());
+const menuEmoji = ref(localStorage.getItem("showMenuBarEmoji") !== "false");
+const colorMode = ref(appearanceSetting());
+const savedFont = localStorage.getItem("listFontFamily") || "";
+const font = ref(savedFont);
+const families = ref(savedFont ? [savedFont] : []);
+const emoji = ref(localStorage.getItem("showProjectEmoji") === "true"); // Off until chosen.
+const savedSize = Number(localStorage.getItem("listFontSize"));
+const points = ref(Number.isInteger(savedSize) && savedSize >= 9 && savedSize <= 24 ? savedSize : 13);
+const side = ref(localStorage.getItem("sidebarOnRight") === "true" ? "right" : "left");
+let updateDivider;
+if (desktop) {
+  watchEffect(() => {
+    root.style.setProperty("--list-font-size", `${points.value}px`);
+    root.style.setProperty("--list-font-family", font.value ? `"${font.value.replace(/["\\]/g, "\\$&")}", system-ui` : "system-ui");
+    root.classList.toggle("hide-project-emoji", !emoji.value);
+    root.classList.toggle("sidebar-right", side.value === "right");
+    updateDivider?.();
+  });
+  watch([open, connected], ([isOpen, online]) => syncCore(isOpen, online), { immediate: true, flush: "sync" });
+}
+function step(delta) {
+  points.value = Math.max(9, Math.min(24, points.value + delta));
+  remember("listFontSize", points.value);
+}
+function menuEmojiChanged(event) {
+  remember("showMenuBarEmoji", event.target.checked);
+  hooks.updateWaitingMenuEmoji?.();
+}
+
+const projectFlags = name => {
+  const project = core.cfg.projects[name];
+  const flags = [project.kind === "plain" ? "plain" : project.no_worktree ? "no worktree" : "",
+    project.dangerous ? "⚠ dangerous" : ""].filter(Boolean);
+  return flags.length ? `  ${flags.join(" · ")}` : "";
+};
+const cannotMove = delta => {
+  const index = projectNames.value.indexOf(core.selectedProject);
+  return core.projectBusy || index < 0 || index + delta < 0 || index + delta >= projectNames.value.length;
+};
+
+// The Ghostty config lives behind a native bridge, present in the Mac app only.
+const bridge = window.webkit?.messageHandlers?.moomuxGhosttyPreferences;
+const ghostty = reactive({ shown: false, paths: [], ignored: [], issue: "" });
+async function readGhostty() {
+  if (!bridge) return;
+  ghostty.shown = true;
+  try {
+    const { paths, ignored, issue } = await bridge.postMessage("read");
+    Object.assign(ghostty, { paths, ignored, issue });
+  } catch (error) { ghostty.issue = String(error); }
+}
+const revealGhostty = () => bridge.postMessage("reveal").catch(error => { ghostty.issue = String(error); });
+
+// Swift's Keyboard section: macOS leaves pop-up menus and switches out of
+// the Tab chain unless Full Keyboard Access is on, which reads as a form bug.
+const keyboardStatus = ref("");
+function openKeyboardSettings() {
+  keyboardStatus.value = "";
+  window.__TAURI__?.core.invoke("open_keyboard_settings")
+    .catch(error => { keyboardStatus.value = String(error); });
+}
+
+function showCategory(id) {
+  category.value = id;
+  content.value.scrollTop = 0;
+  if (id === "settings-terminal-pane") readGhostty();
+}
+function openSheet() {
+  previousFocus ||= document.activeElement;
+  autofocus.value = autofocusNewSession();
+  mergeRight.value = mergeRightLinks();
+  store.pane?.hide(true);
+  showCategory("settings-projects-pane");
+  sheet.value.showModal();
+  sheet.value.focus();
+  open.value = true;
+  hooks.readFamilies?.().then(names => {
+    if (!Array.isArray(names)) return;
+    families.value = [...new Set([...names, font.value].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  }).catch(console.error);
+}
+function dismiss() {
+  sheet.value.close();
+  open.value = false;
+  if (!document.querySelector("dialog[open]")) {
+    store.pane?.hide(false);
+    if (previousFocus?.getClientRects().length && previousFocus !== document.body) previousFocus.focus();
+    else if (!document.querySelector("#terminal:not([hidden])")) (document.getElementById("mac-workspace-options") || document.getElementById("search")).focus();
+  }
+  previousFocus = null;
+  hooks.onClose();
+}
+hooks.open = openSheet;
+
+onMounted(() => {
+  if (!desktop) return;
+  const $ = id => document.getElementById(id);
+  updateDivider = installSidebarResize($("sessions").closest("aside"));
+  updateDivider();
+  $("lens-control").title = "Group by Folder";
+  $("archived").closest("label").title = "Show only archived sessions";
+  const button = $("settings");
+  button.hidden = false;
+  button.onpointerdown = () => { previousFocus = document.activeElement; };
+  button.onclick = openSheet;
+});
+</script>
+
+<template>
+<dialog id="settings-sheet" ref="sheet" aria-label="Settings" @submit.prevent="dismiss" @cancel.prevent="dismiss">
+  <form method="dialog">
+    <nav id="settings-categories" aria-label="Settings categories">
+      <button type="button" aria-controls="settings-projects-pane" :aria-current="category === 'settings-projects-pane' ? 'true' : null" @click="showCategory('settings-projects-pane')"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 15.5v-11h6l2 2h8v9z"/></svg>Projects</button>
+      <button type="button" aria-controls="settings-general-pane" :aria-current="category === 'settings-general-pane' ? 'true' : null" @click="showCategory('settings-general-pane')"><span aria-hidden="true">⚙︎</span>General</button>
+      <button type="button" aria-controls="settings-appearance-pane" :aria-current="category === 'settings-appearance-pane' ? 'true' : null" @click="showCategory('settings-appearance-pane')"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m8 11 7-8c1-1 3 0 2 2l-7 8zM9 13c-1-2-4-2-4 1 0 1-1 2-3 2 3 2 8 1 7-3z"/></svg>Appearance</button>
+      <button type="button" aria-controls="settings-terminal-pane" :aria-current="category === 'settings-terminal-pane' ? 'true' : null" @click="showCategory('settings-terminal-pane')"><svg aria-hidden="true" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="m5 7 3 3-3 3m5 0h4"/></svg>Terminal</button>
+    </nav>
+    <div id="settings-content" ref="content">
+    <p id="core-settings-status" role="status" :hidden="!core.status">{{ core.status }}</p>
+    <button id="retry-core-settings" type="button" :hidden="!core.retry" @click="load()">Reload core settings</button>
+    <section id="settings-projects-pane" aria-label="Projects" :hidden="category !== 'settings-projects-pane'">
+    <fieldset id="project-settings" aria-label="Projects on this core" :hidden="!core.cfg">
+      <div id="settings-project" role="radiogroup" aria-label="Project">
+        <label v-for="name in projectNames" :key="name">
+          <input v-model="core.selectedProject" type="radio" name="settings-project-choice" :value="name" :aria-label="name">
+          <span aria-hidden="true">{{ core.cfg.projects[name].emoji || core.projectEmoji[name] || "" }}</span>
+          <span>{{ name }}<small v-if="projectFlags(name)">{{ projectFlags(name) }}</small><small class="project-path">{{ core.cfg.projects[name].repo || "" }}</small></span>
+        </label>
+      </div>
+      <p class="empty-projects">No projects. Add a repository to get started.</p>
+      <div class="buttons">
+        <button id="project-add" type="button" aria-label="Add project…" :disabled="core.projectBusy" @click="core.projectMode = 'add'"><span aria-hidden="true">＋</span> Add</button>
+        <button id="project-edit" type="button" aria-label="Edit project…" :disabled="core.projectBusy || !core.selectedProject" @click="core.projectMode = 'edit'">Edit</button>
+        <button id="project-remove" type="button" aria-label="Remove project…" :disabled="core.projectBusy || !core.selectedProject" @click="core.projectMode = 'remove'">Remove</button>
+        <button id="project-up" type="button" aria-label="Move project up" title="Move project up" :disabled="cannotMove(-1)" @click="moveProject(-1)">↑</button>
+        <button id="project-down" type="button" aria-label="Move project down" title="Move project down" :disabled="cannotMove(1)" @click="moveProject(1)">↓</button>
+      </div>
+      <p id="project-status" role="status">{{ core.projectStatus }}</p>
+      <p>Removing a project only drops it from moomux’s config. Nothing on disk is touched, and its sessions have to be deleted first.</p>
+    </fieldset>
+    </section>
+    <section id="settings-general-pane" aria-label="General" :hidden="category !== 'settings-general-pane'">
+    <PairCore :open="open" :connected="connected" />
+    <div class="settings-section" id="usage-settings" hidden><h3>Agent usage</h3>
+      <fieldset aria-label="Agent usage">
+        <label class="settings-row">Quota display<select id="quota-display"><option value="used">Used</option><option value="free">Free</option></select></label>
+        <div class="settings-row" id="usage-advice"></div>
+        <div class="settings-row" id="usage-install" hidden><code id="usage-command"></code> <button type="button" id="copy-usage-command">Copy</button></div>
+      </fieldset>
+      <p class="settings-caption">Claude and Codex quota and local token totals, in the toolbar. Codex requires agent-usage 0.1.3 or later.</p>
+    </div>
+    <div class="settings-section"><h3>Sessions</h3>
+    <fieldset aria-label="Sessions">
+    <fieldset id="core-session-settings" aria-label="Sessions on this core" :hidden="core.hidden" :disabled="core.disabled">
+      <details id="hidden-agents" :open="core.agentsOpen" @toggle="core.agentsOpen = $event.target.open"><summary>Hidden Agents</summary>
+        <div id="agent-visibility">
+          <label v-for="{ name } in core.agents" :key="`${name}:${core.rev}`">{{ name }}<input type="checkbox" :name="name" value="" :checked="!core.cfg.excluded_agents?.includes(name)" @change="saveVisibility($event, 'SetAgentExcluded', { agent: name })"></label>
+        </div>
+        <p>Turn off an agent to hide it from session pickers on this core. At least one agent must stay visible.</p>
+      </details>
+      <label title="Turns manual reordering off"><input id="sort-recent" v-model="core.sortRecent" type="checkbox" @change="desktop && savePreference('SetSortRecentFirst', $event.target.checked)"> Sort Sessions by Last Opened</label>
+      <label title="The starting state of the new-session form’s send toggle"><input id="send-first" v-model="core.sendFirst" type="checkbox" @change="desktop && savePreference('SetAutoSubmitDefault', $event.target.checked)"> Send First Prompt by Default</label>
+      <label title="Open a shell beside the agent in new sessions unless the project overrides it"><input id="terminal-pane" v-model="core.terminalPane" type="checkbox" @change="desktop && savePreference('SetTerminalPane', $event.target.checked)"> Include a Terminal Pane</label>
+      <div id="hidden-models-row" title="Models left out of the model pickers">Hidden Models <span id="hidden-model-count">{{ hiddenModelCount }}</span><button type="button" id="choose-models" :disabled="!core.agents" @click="core.modelsOpen = true">Choose…</button></div>
+      <p id="visibility-status" role="status">{{ core.visibilityStatus }}</p>
+    </fieldset>
+      <label><input id="autofocus-new" v-model="autofocus" type="checkbox" aria-describedby="autofocus-help" @change="remember('autoFocusNewSession', $event.target.checked)"> Open New Sessions</label>
+    </fieldset>
+    <p class="settings-caption" id="autofocus-help">Off leaves the sidebar selection where it was.</p></div>
+    <div class="settings-section" id="desktop-tools-settings" :hidden="!macDesktop"><h3>Tools</h3>
+    <fieldset aria-label="Tools">
+      <label>Diff tool executable<input id="diff-tool-path" placeholder="None" spellcheck="false"></label>
+      <label>Diff tool arguments (one per line)<textarea id="diff-tool-args" rows="2" spellcheck="false"></textarea></label>
+      <p>Enter an absolute executable path or command name. The selected local worktree is passed as the final argument.</p>
+      <label><input id="mergeright-links" v-model="mergeRight" type="checkbox" @change="remember('mergeRightLinks', $event.target.checked)"> Open PRs in MergeRight</label>
+      <p>Open GitHub pull requests and Asana task links from session details in MergeRight when installed.</p>
+    </fieldset></div>
+    <div v-if="macDesktop" class="settings-section"><h3>Keyboard</h3><fieldset aria-label="Keyboard"><div class="settings-row settings-row-actions">
+      <button id="open-keyboard-settings" type="button" @click="openKeyboardSettings">Open Keyboard settings</button></div></fieldset>
+      <p class="settings-caption">Tab skips the pop-up menus and switches until macOS’s Full Keyboard Access is on
+      (Keyboard → Keyboard navigation). With it on, Tab reaches them and Space opens a menu or flips a switch.</p>
+      <p class="settings-caption" id="keyboard-settings-status" role="status">{{ keyboardStatus }}</p></div>
+    </section>
+    <section id="settings-appearance-pane" aria-label="Appearance" :hidden="category !== 'settings-appearance-pane'">
+    <div class="settings-section"><h3>Appearance</h3>
+      <fieldset aria-label="Appearance">
+        <label class="settings-row">Appearance<select id="app-appearance" v-model="colorMode" aria-label="Appearance" @change="desktop && setAppearance($event.target.value)">
+          <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+        </select></label>
+      </fieldset>
+      <p class="settings-caption">System follows this computer’s light or dark setting. This setting applies to this app, and to terminal themes that have a light and a dark variant.</p>
+    </div>
+    <div class="settings-section"><h3>Session List</h3>
+      <fieldset aria-label="Session List">
+        <label class="settings-row" :hidden="!macDesktop">Font<select id="list-font-family" v-model="font" aria-label="Font" @change="remember('listFontFamily', $event.target.value)"><option value="">System</option><option v-for="name in families" :key="name" :value="name">{{ name }}</option></select></label>
+        <div class="settings-row"><span>Text Size: <output id="list-font-size-value">{{ points }}</output> pt</span>
+          <div class="settings-stepper" role="group" aria-label="Text size">
+            <button type="button" aria-label="Increase text size" data-size-step="1" :disabled="points === 24" @click="step(1)">⌃</button>
+            <button type="button" aria-label="Decrease text size" data-size-step="-1" :disabled="points === 9" @click="step(-1)">⌄</button>
+          </div>
+        </div>
+        <div class="settings-row"><span id="settings-side-label">Side</span>
+          <div id="sidebar-side" class="settings-segments" role="radiogroup" aria-labelledby="settings-side-label">
+            <label><input v-model="side" type="radio" name="sidebar-position" value="left" @change="remember('sidebarOnRight', 'false')"><span>Left</span></label>
+            <label><input v-model="side" type="radio" name="sidebar-position" value="right" @change="remember('sidebarOnRight', 'true')"><span>Right</span></label>
+          </div>
+        </div>
+        <label class="settings-row"><input id="list-emoji" v-model="emoji" type="checkbox" @change="remember('showProjectEmoji', $event.target.checked)"> Show Project Emoji</label>
+        <label class="settings-row"><input id="folder-projects" type="checkbox"> Projects in Folders</label>
+      </fieldset>
+      <p class="settings-caption">Font and size set the whole sidebar, headers included; Side puts it on either edge of the window. These settings apply to this app. Projects in Folders applies when the list is grouped by folder.</p>
+    </div>
+    <div class="settings-section" id="menu-bar-settings" :hidden="!macDesktop"><h3>Menu Bar</h3>
+      <fieldset aria-label="Menu Bar">
+        <label class="settings-row"><input id="menu-bar-emoji" v-model="menuEmoji" type="checkbox" @change="menuEmojiChanged"> Show Project Emoji <span class="settings-accessible">in Menu Bar</span></label>
+      </fieldset>
+      <p class="settings-caption">Separate from the session list’s switch. With it off, each waiting session is shown as project · name.</p>
+    </div>
+    <div class="settings-section" id="core-theme-settings" :hidden="core.hidden"><h3>Theme</h3>
+      <fieldset><label class="settings-row">Theme<select id="core-theme" v-model="core.theme" aria-label="Theme" @change="saveTheme($event.target.value)"><option v-for="name in core.themes" :key="name" :value="name">{{ name }}</option></select></label></fieldset>
+      <p class="settings-caption">The session palette is shared with the terminal UI.</p>
+    </div>
+    </section>
+    <section id="settings-terminal-pane" aria-label="Terminal" :hidden="category !== 'settings-terminal-pane'">
+      <div class="settings-section"><h3>Terminal renderer</h3>
+      <fieldset aria-label="Terminal renderer">
+        <label class="settings-row">Renderer<select id="renderer" aria-label="Terminal renderer">
+          <option value="web">xterm.js (default)</option><option value="native">Ghostty</option>
+        </select></label>
+      </fieldset>
+      <p class="settings-caption" id="settings-renderer"></p></div>
+      <div class="settings-section" id="terminal-colors"><h3>Terminal Colors</h3>
+        <p class="settings-caption">Every renderer uses the same colors. They come from the Ghostty config file on the connected computer, so you do not need Ghostty installed or selected. The theme, colors, palette, cursor, minimum contrast and background opacity all apply to xterm.js too. Write <code>theme = light:Name,dark:Name</code> to follow Appearance.</p>
+      </div>
+      <div class="settings-section" id="ghostty-preferences" :hidden="!ghostty.shown">
+        <fieldset aria-label="Ghostty configuration">
+          <div class="settings-row"><span>Config</span><span id="ghostty-config-paths" class="settings-value">{{ ghostty.paths.join("\n") || "No Ghostty config found — using built-in defaults" }}</span></div>
+          <div class="settings-row" id="ghostty-config-reveal-row" :hidden="!ghostty.paths.length"><button id="ghostty-config-reveal" type="button" @click="revealGhostty">Reveal in Finder</button></div>
+          <div class="settings-row" id="ghostty-config-ignored-row" :hidden="!ghostty.ignored.length"><span>Ignored</span>
+            <div class="settings-value"><div id="ghostty-config-ignored" class="ghostty-diagnostic">{{ ghostty.ignored.join("\n") }}</div>
+              <small>Ghostty rejected these; the rest of the config loaded.</small>
+            </div>
+          </div>
+          <p id="ghostty-config-issue" class="ghostty-diagnostic" role="status" :hidden="!ghostty.issue">{{ ghostty.issue }}</p>
+        </fieldset>
+        <p class="settings-caption">The Ghostty renderer reads this file on this Mac, for colors and its other settings. When another computer is connected, xterm.js uses that computer’s file. Changes apply after restarting Moomux. Use a Nerd Font to display icons in prompts and status lines.</p>
+      </div>
+    </section>
+    </div>
+    <div class="buttons"><button>Done</button></div>
+  </form>
+</dialog>
+</template>
