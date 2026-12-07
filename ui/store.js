@@ -16,5 +16,9 @@ export const store = shallowReactive({
   folderFirst: localStorage.getItem("folderFirst") === "true",
   diff: null,                                      // forms.js asks the Changes sheet to show a Diff reply (see DiffSheet.vue)
   file: { back: "", title: "", status: "", content: "" }, // what the file sheet shows
+  phoneSettings: null,                             // asks the phone Settings screen to open: "root" or "agents"
+  phoneGhostty: false,                             // the phone has the native Ghostty renderer
+  deviceDefaults: null,                            // { autofocusNewSession, mergeRightLinks } from mac-settings.js; importing it here would reorder the CSS
+  computerName: null,                              // computerName(target), set by app.js
   dispatch: null,                                  // sessionAction(method, args), set by app.js
 });

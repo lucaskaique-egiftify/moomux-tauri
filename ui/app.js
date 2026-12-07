@@ -14,7 +14,8 @@ import { mountRecentMessages } from "./screens/recent-messages-entry.js";
 import { installForms } from "./forms.js";
 import { autofocusNewSession, installDesktopSettings, mergeRightLinks } from "./mac-settings.js";
 import { installCoreSettings } from "./mac-core-settings.js";
-import { installPhoneSettings, phoneUsesGhostty } from "./phone-settings.js";
+import "./phone-settings.css";
+import { phoneUsesGhostty } from "./phone-settings.js";
 import { installMacPairing } from "./mac-pair.js";
 import { installKeybar } from "./keybar.js";
 import { savedPhoneTerminalSize, phoneTerminalFont, installPhoneTerminalSize } from "./phone-terminal-size.js";
@@ -135,7 +136,6 @@ const updateDesktopConnection = desktop ? installMacPairing({
 }) : null;
 let watchRetry = 0;
 let phoneNotices;
-let updatePhoneSettings;
 let watchDisconnects = 0;
 let infoInstance = null;
 const panes = new Map();
@@ -862,7 +862,6 @@ function draw() {
     connection.setAttribute("aria-expanded", String(aside.classList.contains("show-status")));
   }
   updateCoreSettings?.(store.online && !store.switching);
-  updatePhoneSettings?.();
   updateDesktopConnection?.(store.online && !store.switching);
   details();
   const query = $("search").value.trim().toLowerCase();
@@ -1758,10 +1757,29 @@ if (phoneListToolbar) {
   const folderProjectsLabel = folderProjects.closest("label");
   folderProjectsLabel.replaceChildren(folderProjects, " Projects in Folders");
   options.querySelector("#lens-control").after(folderProjectsLabel);
-  updatePhoneSettings = installPhoneSettings({ $, menu, options, aside, call: sessionAction,
-    ghosttyAvailable: !!phoneGhosttyBridge,
-    connected: () => store.online && !store.switching, computer: () => computerName(store.activeComputer) || "the connected computer",
-    closed: focusCreatedSession });
+  store.phoneGhostty = !!phoneGhosttyBridge;
+  aside.classList.toggle("hide-project-emoji", localStorage.getItem("showProjectEmoji") !== "true");
+  const settings = $("settings");
+  settings.textContent = "Settings…";
+  settings.hidden = false;
+  options.querySelector("#about").before(settings);
+  const usageAgents = $("usage-agent-settings");
+  usageAgents.hidden = false;
+  let settingsFromUsage = false;
+  settings.onclick = () => {
+    settingsFromUsage = false;
+    options.hidePopover();
+    store.phoneSettings = "root";
+  };
+  usageAgents.onclick = () => {
+    settingsFromUsage = true;
+    store.phoneSettings = "agents";
+  };
+  $("phone-settings").addEventListener("close", () => {
+    if (settingsFromUsage && $("phone-usage-sheet").open) usageAgents.focus();
+    else menu.focus();
+    focusCreatedSession();
+  });
   $("about-sheet").addEventListener("close", () => menu.focus());
   menu.popoverTargetElement = options;
   const notes = $("phone-notes");
@@ -1842,6 +1860,8 @@ function syncPhoneRefreshHosts() {
   }
 }
 syncPhoneRefreshHosts();
+store.computerName = computerName;
+store.deviceDefaults = { autofocusNewSession, mergeRightLinks };
 function computerName(target) {
   return localStorage.getItem(`computer-nickname:${target}`) || localStorage.getItem(`computer-name:${target}`) || target;
 }

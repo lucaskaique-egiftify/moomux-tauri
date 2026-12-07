@@ -74,7 +74,7 @@ test("iPhone Settings writes host defaults and model visibility, reads back refu
   assert.ok(await send.isDisabled());
   await local.uncheck();
   await page.evaluate(() => publish({ sessions: [], views: {} }));
-  await page.waitForFunction(() => !document.querySelector("#send-first").disabled);
+  await page.waitForFunction(() => !document.querySelector("#phone-send-first").disabled);
   assert.ok(await send.isChecked());
   assert.ok(!await local.isChecked());
   assert.deepEqual(await page.evaluate(() => writes), [
@@ -137,4 +137,24 @@ test("iPhone terminal renderer defaults to xterm.js and persists a device-only s
   await ghostty.click();
   await done.click();
   await openTerminal(false);
+});
+
+test("iPhone Reduce Transparency sets data-chrome=solid, persists, and applies before the next render", async t => {
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ userAgent: "iPhone", viewport: { width: 390, height: 844 } });
+  await installDemoBrowser(page);
+  await gotoStoredApp(page);
+  const chrome = () => page.evaluate(() => document.documentElement.dataset.chrome ?? null);
+  assert.equal(await chrome(), null);
+  await page.locator("#phone-settings").evaluate(d => d.showModal());
+  await page.getByLabel("Reduce Transparency").check();
+  assert.equal(await chrome(), "solid");
+  assert.equal(await page.evaluate(() => localStorage.getItem("moomux.solidChrome")), "true");
+  await page.reload();
+  assert.equal(await chrome(), "solid");
+  await page.locator("#phone-settings").evaluate(d => d.showModal());
+  assert.ok(await page.getByLabel("Reduce Transparency").isChecked());
+  await page.getByLabel("Reduce Transparency").uncheck();
+  assert.equal(await chrome(), null);
 });
