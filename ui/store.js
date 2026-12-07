@@ -38,5 +38,12 @@ export const store = shallowReactive({
   inspector: null,                                 // { session, view, connected, force } for the Mac inspector; a new object per update
   inspectorTools: null,                            // calls the Mac inspector needs from app.js (set once by app.js)
   paneError: "",                                   // the detail pane's alert text
+  search: "",                                      // the session list's find box
+  archived: false,                                 // Archived Only
+  folderProjects: localStorage.getItem("showFolderProjects") === "true", // Projects in Folders
+  list: { groups: [], emoji: {}, folderFirst: false, wrap: false, online: false, actionable: false, searching: false,
+    pending: false, lensDisabled: true, lensChecked: false, folderProjectsDisabled: false }, // what the session list shows, rebuilt by app.js draw() (SessionList.vue)
+  rowActions: null,                                // { click, dblclick, details, toggle, openTag } for list rows and headings, set by app.js
+  listRendered: null,                              // app.js hook run after SessionList updates, for DOM-based row helpers
   dispatch: null,                                  // sessionAction(method, args), set by app.js
 });
