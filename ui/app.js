@@ -57,17 +57,16 @@ import { installParkedAttach } from "./parked-attach.js";
 import { installSessionBatch } from "./session-batch.js";
 import { installPullRefresh } from "./phone-pull-refresh.js";
 import { normalizeHost } from "./host.js";
+import { store } from "./store.js";
 import { mountComputers } from "./screens/computers-entry.js";
 import { checkAppUpdate } from "./app-update.js";
 import { importSwiftSettings } from "./swift-import.js";
 
 const { invoke, Channel } = window.__TAURI__.core;
 const $ = id => document.getElementById(id);
-const notices = mountRecentMessages($("recent-messages-root"), () => pane);
+const notices = mountRecentMessages($("recent-messages-root"), () => store.pane);
 const updateListState = sessionListState($("list-state"), () => sessionAction("Config"), draw,
   window.moomuxDesktop && /\bMacintosh\b/.test(navigator.userAgent) ? () => openDesktopSettings() : undefined);
-const host = (localStorage.getItem("host") || "").trim();
-const activeComputer = normalizeHost(host) || host;
 const desktop = !!window.moomuxDesktop;
 const macDesktop = desktop && /\bMacintosh\b/.test(navigator.userAgent);
 // The desktop styles retain their original selector. AppKit-only layout and
@@ -81,13 +80,13 @@ function readThemes() {
     Array.isArray(reply?.themes) ? reply.themes.filter(t => t?.name) : []).catch(() => []);
 }
 const updateCoreSettings = desktop ? installCoreSettings(sessionAction, readThemes,
-  macDesktop && !host && window.moomuxLocalSocket ? () => invoke("choose_project_folder") : null) : null;
+  macDesktop && !store.host && window.moomuxLocalSocket ? () => invoke("choose_project_folder") : null) : null;
 const openTag = url => invoke("open_inspector_tag", {url, mergeRight:mergeRightLinks()});
 const openRowTag = macDesktop && (url => openTag(url).catch(error => showNotice(String(error))));
 const macMenu = macDesktop && createRowMenu();
 let macMenuOccludedPane;
 function setMacMenuBounds(rects) {
-  const target = rects.length ? pane : null;
+  const target = rects.length ? store.pane : null;
   // Selection may have switched panes before the Inspector dismisses its menu.
   if (target !== macMenuOccludedPane) macMenuOccludedPane?.setOcclusions?.([]);
   target?.setOcclusions?.(rects);
@@ -95,7 +94,7 @@ function setMacMenuBounds(rects) {
   requestAnimationFrame(() => updateSessionCommands?.());
 }
 const desktopInspector = desktop && installMacInspector($, sessionAction, macDesktop ? openTag : null,
-  macDesktop && !host && window.moomuxLocalSocket ? options => invoke("open_local_diff_tool", options) : null,
+  macDesktop && !store.host && window.moomuxLocalSocket ? options => invoke("open_local_diff_tool", options) : null,
   macDesktop, macDesktop ? {
     plain: session => folds.config.projects?.[session.project]?.kind === "plain",
     hint: showHint, mergeRight: mergeRightAvailable, openMergeRight: session => openMergeRight(session),
@@ -122,7 +121,7 @@ const openMergeRight = session => invoke("mergeright_link", { pr: session.pr || 
   .then(opened => { if (!opened) throw Error("Couldn’t open MergeRight."); });
 function showHint(id, text) {
   createHints.set(id, text);
-  if (selected === id) details();
+  if (store.selected === id) details();
 }
 async function reviewSession(id) {
   const reply = await sessionAction("Review", { id });
@@ -131,19 +130,13 @@ async function reviewSession(id) {
 const localSocket = !!window.moomuxLocalSocket;
 let parkedLaunch = null;
 const updateDesktopConnection = desktop ? installMacPairing({
-  local: localSocket && !host, host, call: sessionAction, choose: chooseComputer,
+  local: localSocket && !store.host, host: store.host, call: sessionAction, choose: chooseComputer,
   macDesktop,
 }) : null;
-let switching = false;
 let watchRetry = 0;
 let phoneNotices;
-let snapshot = { sessions: [], views: {} };
-let online = false;
 let updatePhoneSettings;
 let watchDisconnects = 0;
-let selected = null;
-let pane = null;
-let showingPaneDetails = false;
 let infoInstance = null;
 const panes = new Map();
 // An ended local tmux client must not take the session back on a Watch
@@ -194,17 +187,17 @@ if (desktop || phoneClient) {
   $("about").hidden = false;
   $("about").onclick = () => {
     if (document.querySelector("dialog[open]")) return;
-    pane?.hide(true);
+    store.pane?.hide(true);
     const template = about.querySelector("template");
     template.after(template.content.cloneNode(true));
     about.showModal();
   };
   about.onclose = () => {
     about.querySelector("iframe")?.remove();
-    if (!document.querySelector("dialog[open]")) pane?.hide(false);
+    if (!document.querySelector("dialog[open]")) store.pane?.hide(false);
   };
 }
-const updateReleaseNotes = desktop || phoneClient ? installReleaseNotes(desktop, hidden => pane?.hide(hidden), phoneClient ? () => {
+const updateReleaseNotes = desktop || phoneClient ? installReleaseNotes(desktop, hidden => store.pane?.hide(hidden), phoneClient ? () => {
   if (document.querySelector("dialog[open]")) return false;
   $("phone-notes").showModal();
   return true;
@@ -217,21 +210,21 @@ const terminalColors = terminalThemes(() => sessionAction("GhosttyConfig"));
 let phoneProjects, phoneNavigation = 0, phoneRequest;
 let refreshManageActions;
 function phoneGitActions(session) {
-  const changes = Boolean(session && online && !switching && phoneProjects?.[session.project]?.kind !== "plain");
-  return { changes, review: changes && canAttach(snapshot.views[session.id]) };
+  const changes = Boolean(session && store.online && !store.switching && phoneProjects?.[session.project]?.kind !== "plain");
+  return { changes, review: changes && canAttach(store.snapshot.views[session.id]) };
 }
 
 async function runPhoneGit(id, method, fromPane) {
-  const session = snapshot.sessions?.find(s => s.id === id);
+  const session = store.snapshot.sessions?.find(s => s.id === id);
   function allowed() {
-    const available = phoneGitActions(snapshot.sessions?.find(s => s.id === id));
+    const available = phoneGitActions(store.snapshot.sessions?.find(s => s.id === id));
     return method === "Review" ? available.review : available.changes;
   }
   if (!allowed() || phoneRequest?.navigation === phoneNavigation) return;
   const request = { navigation: phoneNavigation };
   phoneRequest = request;
   const current = () => phoneRequest === request && phoneNavigation === request.navigation &&
-    (!fromPane || pane === fromPane) && allowed() && !document.querySelector("dialog[open]");
+    (!fromPane || store.pane === fromPane) && allowed() && !document.querySelector("dialog[open]");
   details();
   try {
     if (method === "Diff") await showChanges(session, current, fromPane?.restoreChangesFocus);
@@ -239,7 +232,7 @@ async function runPhoneGit(id, method, fromPane) {
       const reply = await sessionAction("Review", { id });
       createHints.set(id, reply?.hint || "Opened a review window.");
       if (current()) {
-        if (showingPaneDetails) $("back").click();
+        if (store.showingPaneDetails) $("back").click();
         else selectSession(id);
       }
     }
@@ -249,27 +242,27 @@ async function runPhoneGit(id, method, fromPane) {
     details();
   }
 }
-$("phone-changes").onclick = () => runPhoneGit(selected, "Diff");
-$("pane-changes").onclick = () => runPhoneGit(selected, "Diff", pane);
-$("phone-review").onclick = () => runPhoneGit(selected, "Review");
+$("phone-changes").onclick = () => runPhoneGit(store.selected, "Diff");
+$("pane-changes").onclick = () => runPhoneGit(store.selected, "Diff", store.pane);
+$("phone-review").onclick = () => runPhoneGit(store.selected, "Review");
 const lens = $("folder-first");
 const supportsLenses = desktop || phoneClient;
 const updateUsage = supportsLenses ? installUsage($, desktop, () => ({
-  online: online && !switching, name: computerName(activeComputer) || "the connected computer",
+  online: store.online && !store.switching, name: computerName(store.activeComputer) || "the connected computer",
 })) : null;
 let refreshListConfig;
 const folds = listFolds(sessionAction, draw, showNotice, () => refreshListConfig(true));
 let phoneBatch;
-const showAlert = macDesktop ? installMacAlert(hidden => pane?.hide?.(hidden)) : null;
+const showAlert = macDesktop ? installMacAlert(hidden => store.pane?.hide?.(hidden)) : null;
 if (macDesktop) installBaseBranchBlame($("create-sheet"));
 const macBatch = macDesktop ? installSessionBatch({
-  list: $("sessions"), state: () => ({online: online && !switching && !snapshot.err, snapshot, folders: folds.config.folders, selected}),
-  call: sessionAction, notice: showNotice, hidePane: hidden => pane?.hide?.(hidden),
+  list: $("sessions"), state: () => ({online: store.online && !store.switching && !store.snapshot.err, snapshot: store.snapshot, folders: folds.config.folders, selected: store.selected}),
+  call: sessionAction, notice: showNotice, hidePane: hidden => store.pane?.hide?.(hidden),
   modeChanged: () => updateSessionCommands?.(),
 }) : null;
 const folderHeader = supportsLenses ? folderControls({
-  $, mac: desktop, state: () => ({ online: online && !switching, sessions: snapshot.sessions, folders: folds.config.folders }),
-  call: sessionAction, refresh: () => refreshListConfig(true), hideSurface: hidden => pane?.hide?.(hidden),
+  $, mac: desktop, state: () => ({ online: store.online && !store.switching, sessions: store.snapshot.sessions, folders: folds.config.folders }),
+  call: sessionAction, refresh: () => refreshListConfig(true), hideSurface: hidden => store.pane?.hide?.(hidden),
 }) : heading => heading;
 function matchesFilter(session, query, archived) {
   return query ? session.name.toLowerCase().includes(query) : Boolean(session.archived) === archived;
@@ -278,23 +271,23 @@ const organization = supportsLenses && installOrganization({
   $, mac: desktop, phone: phoneClient, call: sessionAction, notice: showNotice,
   canDragOnPhone: () => phoneBatch?.canReorder,
   refreshConfig: () => refreshListConfig(true),
-  hideSurface: hidden => pane?.hide?.(hidden),
+  hideSurface: hidden => store.pane?.hide?.(hidden),
   state() {
     const query = $("search").value.trim().toLowerCase();
     const archived = $("archived").checked;
-    return { online: online && !switching && !snapshot.err, host, snapshot, folderFirst: lens.checked, config: folds.config,
+    return { online: store.online && !store.switching && !store.snapshot.err, host: store.host, snapshot: store.snapshot, folderFirst: lens.checked, config: folds.config,
       matches: s => matchesFilter(s, query, archived) };
   },
 });
 const sessionEdit = supportsLenses && installSessionEdit({ $, mac: desktop, call: sessionAction,
-  lookup: id => online && !switching && !phoneBatch?.active && snapshot.sessions?.find(s => s.id === id),
-  hideSurface: hidden => pane?.hide?.(hidden) });
+  lookup: id => store.online && !store.switching && !phoneBatch?.active && store.snapshot.sessions?.find(s => s.id === id),
+  hideSurface: hidden => store.pane?.hide?.(hidden) });
 if (macDesktop) installProjectDrag({
-  list: $("sessions"), enabled: () => online && !switching && !snapshot.err && !macBatch.active,
+  list: $("sessions"), enabled: () => store.online && !store.switching && !store.snapshot.err && !macBatch.active,
   config: () => folds.config, call: sessionAction, refresh: () => refreshListConfig(true), notice: showNotice,
 });
 const refreshMacMenu = macDesktop && installPilotMenu($("sessions"),
-  id => online && !switching && snapshot.sessions?.find(s => s.id === id),
+  id => store.online && !store.switching && store.snapshot.sessions?.find(s => s.id === id),
   session => {
     const { id } = session;
     const links = [["Ticket", session.ticket], ["Pull Request", session.pr]].flatMap(([label, tag]) => {
@@ -323,7 +316,7 @@ const refreshMacMenu = macDesktop && installPilotMenu($("sessions"),
       const toggle = (flag, kind, on, off) => ({ label: all(flag) ? off : on, identity: all(flag),
         run: () => macBatch.act(kind) });
       const paths = batch.map(s => s.worktree_path).filter(Boolean);
-      const alive = batch.some(s => ["working", "background", "done", "needs-input"].includes(snapshot.views[s.id]?.state));
+      const alive = batch.some(s => ["working", "background", "done", "needs-input"].includes(store.snapshot.views[s.id]?.state));
       const filing = name => ({ label: name || "None", group: name ? "folders" : "none",
         identity: [name, batch.map(s => s.id)], disabled: batch.every(s => (s.folder || "") === name),
         run: async () => {
@@ -361,7 +354,6 @@ const refreshMacMenu = macDesktop && installPilotMenu($("sessions"),
     ];
   }, showAlert, setMacMenuBounds, { menu: macMenu });
 let sidebarSteps = {};
-let folderFirst = localStorage.getItem("folderFirst") === "true";
 function updateSidebarSteps(groups) {
   const all = [], visible = new Set();
   for (const group of groups) {
@@ -372,7 +364,7 @@ function updateSidebarSteps(groups) {
   }
   sidebarSteps = {};
   if (!visible.size) return;
-  const index = all.indexOf(selected);
+  const index = all.indexOf(store.selected);
   const first = visible.values().next().value;
   if (index < 0) sidebarSteps = { next: first, previous: first };
   else {
@@ -386,11 +378,11 @@ function sessionActions(session) {
   const actions = { edit: true, tags: true, pin: session.pinned ? "off" : "on",
     archive: session.archived ? "off" : "on" };
   if (!session.protected) actions.delete = true;
-  if (["working", "background", "done", "needs-input"].includes(snapshot.views[id]?.state)) {
+  if (["working", "background", "done", "needs-input"].includes(store.snapshot.views[id]?.state)) {
     actions.kill = true;
     if (folds.config.projects && folds.config.projects[session.project]?.kind !== "plain") actions.review = true;
   }
-  if (!host && localSocket && session.worktree_path?.startsWith("/") && $("diff-tool-path").value.trim()) {
+  if (!store.host && localSocket && session.worktree_path?.startsWith("/") && $("diff-tool-path").value.trim()) {
     actions.diff = { id, executable: $("diff-tool-path").value.trim(),
       arguments: $("diff-tool-args").value.split("\n").filter(Boolean), worktree: session.worktree_path };
   }
@@ -402,11 +394,11 @@ function sessionActions(session) {
   return actions;
 }
 function sessionMenuState() {
-  if (!online || switching) return null;
+  if (!store.online || store.switching) return null;
   // Select mode: these act on the marked sessions, like Swift's multi-selection.
   if (macBatch?.active) return { actions: { ...macBatch.shortcutActions(), ...macBatch.toggleActions(),
     ...(macBatch.hasFinished ? { "select-finished": true } : {}) } };
-  const session = snapshot.sessions?.find(s => s.id === selected);
+  const session = store.snapshot.sessions?.find(s => s.id === store.selected);
   const actions = { find: true, ...sidebarSteps, ...(session && sessionActions(session)) };
   if (session) {
     actions.protect = session.protected ? "off" : "on";
@@ -414,7 +406,7 @@ function sessionMenuState() {
   }
   if (macBatch.hasFinished) actions["select-finished"] = true;
   if (session && mergeRightAvailable(session)) actions.merge = [session.pr, session.ticket].filter(Boolean);
-  if (session && actions.kill && !pane) actions.attach = true;
+  if (session && actions.kill && !store.pane) actions.attach = true;
   return { id: session?.id ?? null, actions };
 }
 function runSessionCommand(command, id, value, fromRowMenu = false) {
@@ -426,7 +418,7 @@ function runSessionCommand(command, id, value, fromRowMenu = false) {
     case "select-finished": return macBatch.selectFinished();
     case "protect": return sessionAction("SetSessionProtected", { id, on: value === "on" });
     case "collapse": {
-      const session = snapshot.sessions.find(s => s.id === id);
+      const session = store.snapshot.sessions.find(s => s.id === id);
       if (!session) return;
       return sessionAction("SetProjectCollapsed", { project: session.project,
         on: !folds.config.projects?.[session.project]?.collapsed }).then(() => refreshListConfig(true));
@@ -442,7 +434,7 @@ function runSessionCommand(command, id, value, fromRowMenu = false) {
     case "info": return $("terminal-info").click();
     case "terminal-actions": return $("manage").click();
     case "recent-messages": return notices.open();
-    case "zoom-in": case "zoom-out": case "zoom-reset": return pane?.zoom?.(command);
+    case "zoom-in": case "zoom-out": case "zoom-reset": return store.pane?.zoom?.(command);
     case "computer": return chooseComputer();
     case "about": return $("about").click();
     case "select-sessions": return macBatch.toggle();
@@ -455,27 +447,27 @@ function runSessionCommand(command, id, value, fromRowMenu = false) {
     case "review": return reviewSession(id);
     case "kill": return sessionAction("KillTmux", { id });
     case "diff": return invoke("open_local_diff_tool", { id, executable: value.executable, arguments: value.arguments });
-    case "delete": return askDelete(snapshot.sessions.find(s => s.id === id));
+    case "delete": return askDelete(store.snapshot.sessions.find(s => s.id === id));
   }
 }
 const updateSessionCommands = macDesktop ? installMacSessionCommands(sessionMenuState,
-  () => pane === panes.get(selected) && !switching ? pane : null, runSessionCommand, showAlert, () => ({
+  () => store.pane === panes.get(store.selected) && !store.switching ? store.pane : null, runSessionCommand, showAlert, () => ({
     about: true, "recent-messages": true, "show-archived": $("archived").checked ? "on" : "off",
     ...(innerWidth >= 651 ? { sidebar: true } : {}),
-    ...(snapshot.folder_rows?.length ? { group: folderFirst ? "project" : "folder" } : {}),
-    ...(switching ? {} : { computer: true, refresh: true }),
-    ...(online && !switching ? { new: true } : {}),
-    ...(pane && panes.get(selected) === pane && !$("terminal").hidden ? {
-      detach: true, ...(online && !switching ? { info: true, "terminal-actions": true } : {}),
+    ...(store.snapshot.folder_rows?.length ? { group: store.folderFirst ? "project" : "folder" } : {}),
+    ...(store.switching ? {} : { computer: true, refresh: true }),
+    ...(store.online && !store.switching ? { new: true } : {}),
+    ...(store.pane && panes.get(store.selected) === store.pane && !$("terminal").hidden ? {
+      detach: true, ...(store.online && !store.switching ? { info: true, "terminal-actions": true } : {}),
     } : {}),
     ...(macBatch.canToggle ? { "select-sessions": macBatch.active ? "finish" : "start" } : {}),
   })) : null;
 if (macDesktop) document.addEventListener("keydown", event => {
   if (macBatch?.active || window.webkit?.messageHandlers?.moomuxSessionMenu ||
       !(event.metaKey && event.ctrlKey) || event.shiftKey || event.altKey || event.defaultPrevented ||
-      !["ArrowUp", "ArrowDown"].includes(event.key) || !sessionShortcutAllowed() || !selected) return;
+      !["ArrowUp", "ArrowDown"].includes(event.key) || !sessionShortcutAllowed() || !store.selected) return;
   event.preventDefault();
-  if (!event.repeat) organization.move(selected, event.key === "ArrowUp" ? -1 : 1);
+  if (!event.repeat) organization.move(store.selected, event.key === "ArrowUp" ? -1 : 1);
 });
 const folderProjects = $("folder-projects");
 folderProjects.checked = localStorage.getItem("showFolderProjects") === "true";
@@ -485,8 +477,8 @@ folderProjects.onchange = () => {
 };
 $("lens-control").hidden = !supportsLenses;
 lens.onchange = () => {
-  folderFirst = lens.checked;
-  localStorage.setItem("folderFirst", String(folderFirst));
+  store.folderFirst = lens.checked;
+  localStorage.setItem("folderFirst", String(store.folderFirst));
   draw();
 };
 if (macDesktop) {
@@ -500,8 +492,8 @@ if (macDesktop) {
   });
 }
 // A selected session leaves the list interactive in the wide phone layout.
-const phoneRowSession = id => online && !switching && !phoneBatch?.active &&
-  snapshot.sessions?.find(s => s.id === id);
+const phoneRowSession = id => store.online && !store.switching && !phoneBatch?.active &&
+  store.snapshot.sessions?.find(s => s.id === id);
 const phoneRowActions = phoneClient && installRowActions($("sessions"), {
   lookup: phoneRowSession,
   details: id => selectSession(id, { detailsOnly: true }), call: sessionAction, notice: showNotice,
@@ -546,53 +538,53 @@ if ((ios || android) && window.visualViewport) {
 
 let phoneListScroll = 0;
 function selectSession(id, { detailsOnly = false, autoAttach = true, explicit = false } = {}) {
-  if (showingPaneDetails && selected === id && !detailsOnly) {
+  if (store.showingPaneDetails && store.selected === id && !detailsOnly) {
     $("back").click();
     return;
   }
   phoneNavigation++;
-  if (selected !== id) {
+  if (store.selected !== id) {
     // Swift re-attaches on the next selection after a manual Detach.
-    if (macDesktop && manualDetach.delete(selected)) manualAttach.delete(selected);
-    if (window.moomuxDesktop) pane?.hide(true, { switchingSession: true });
+    if (macDesktop && manualDetach.delete(store.selected)) manualAttach.delete(store.selected);
+    if (window.moomuxDesktop) store.pane?.hide(true, { switchingSession: true });
     else closePane();
-    pane = panes.get(id) || null;
-    $("terminal").hidden = !pane;
-    $("placeholder").hidden = !!pane;
-    $("detach").hidden = !pane;
-    if (pane) pane.hide(false);
+    store.pane = panes.get(id) || null;
+    $("terminal").hidden = !store.pane;
+    $("placeholder").hidden = !!store.pane;
+    $("detach").hidden = !store.pane;
+    if (store.pane) store.pane.hide(false);
     $("pane-error").textContent = "";
   }
   if (detailsOnly) closePane();
-  selected = id;
-  if (macDesktop) invoke("set_waiting_selection", {host, id}).catch(console.error);
+  store.selected = id;
+  if (macDesktop) invoke("set_waiting_selection", {host: store.host, id}).catch(console.error);
   if (phoneClient && history.state?.phoneSession !== id) {
-    const route = {phoneSession:id, host};
+    const route = {phoneSession:id, host: store.host};
     if (document.body.classList.contains("selected")) history.replaceState(route, "");
     else history.pushState(route, "");
   }
   if (phoneClient && !document.body.classList.contains("selected")) phoneListScroll = $("sessions").scrollTop;
   document.body.classList.add("selected");
   draw();
-  if (autoAttach && (explicit || !manualAttach.has(id)) && !detailsOnly && !pane && canAttach(snapshot.views[id]) &&
+  if (autoAttach && (explicit || !manualAttach.has(id)) && !detailsOnly && !store.pane && canAttach(store.snapshot.views[id]) &&
       (phoneClient || matchMedia("(min-width:651px)").matches)) openPane(explicit);
 }
 
 if (macDesktop) window.addEventListener("moomux-select-waiting", ({detail}) => {
-  if (!online || switching || detail?.host !== host) return;
-  const session = snapshot.sessions?.find(s => s.id === detail.id);
-  if (!session || session.archived || snapshot.views[session.id]?.state !== "needs-input") return;
+  if (!store.online || store.switching || detail?.host !== store.host) return;
+  const session = store.snapshot.sessions?.find(s => s.id === detail.id);
+  if (!session || session.archived || store.snapshot.views[session.id]?.state !== "needs-input") return;
   // Raise the existing pane or show details. Menu selection never creates an attach.
   selectSession(session.id, { autoAttach: false });
 });
 
 function updateWaitingMenuEmoji() {
   const emoji = localStorage.getItem("showMenuBarEmoji") === "false" ? {} : projectEmoji;
-  if (online && !switching) invoke("set_waiting_menu_emoji", {host, emoji}).catch(console.error);
+  if (store.online && !store.switching) invoke("set_waiting_menu_emoji", {host: store.host, emoji}).catch(console.error);
 }
 
 function canAttach(view) {
-  if (!online || !view || (phoneClient && !view.state)) return false;
+  if (!store.online || !view || (phoneClient && !view.state)) return false;
   return view.state !== "parked";
 }
 
@@ -604,45 +596,45 @@ function updateInspector(forceSummary = false) {
   phoneNotices?.visible();
   updateSessionCommands?.();
   if (phoneClient) {
-    const terminalVisible = pane && !showingPaneDetails;
+    const terminalVisible = store.pane && !store.showingPaneDetails;
     for (const id of ["pane-details", "pane-new", "pane-computer", "pane-detach"]) {
       $(id).hidden = !terminalVisible;
     }
     $("pane-browser").hidden = !terminalVisible || !iosClient;
-    $("pane-attach-files").hidden = !terminalVisible || !pane.pickFiles;
+    $("pane-attach-files").hidden = !terminalVisible || !store.pane.pickFiles;
     const label = terminalVisible ? "More" : "Actions…";
     $("manage").setAttribute("aria-label", label);
     $("manage").title = label;
   }
   if (!desktopInspector) return;
-  const session = snapshot.sessions?.find(s => s.id === selected);
-  const attached = pane && panes.get(selected) === pane && session && !$("terminal").hidden;
+  const session = store.snapshot.sessions?.find(s => s.id === store.selected);
+  const attached = store.pane && panes.get(store.selected) === store.pane && session && !$("terminal").hidden;
   const info = $("terminal-info");
   info.hidden = !attached;
-  info.disabled = !online || switching;
-  if (!attached || info.disabled || infoInstance !== pane.instance) infoInstance = null;
+  info.disabled = !store.online || store.switching;
+  if (!attached || info.disabled || infoInstance !== store.pane.instance) infoInstance = null;
   info.setAttribute("aria-expanded", String(!!infoInstance));
   $("detail").classList.toggle("attached-info", !!infoInstance);
   $("placeholder").hidden = !$("terminal").hidden && !infoInstance;
-  desktopInspector(!$("placeholder").hidden && session, snapshot.views[selected], online && !switching, forceSummary);
+  desktopInspector(!$("placeholder").hidden && session, store.snapshot.views[store.selected], store.online && !store.switching, forceSummary);
 }
 
 let refreshingWorkspace = false;
 async function refreshWorkspace() {
-  if (refreshingWorkspace || switching) return;
+  if (refreshingWorkspace || store.switching) return;
   refreshingWorkspace = true;
-  const original = pane;
+  const original = store.pane;
   const button = $(desktop ? "mac-refresh" : "phone-refresh");
   button?.setAttribute("aria-busy", "true");
   try {
-    await Promise.all([invoke("refresh_watch", {host}), refreshListConfig?.(true)]);
+    await Promise.all([invoke("refresh_watch", {host: store.host}), refreshListConfig?.(true)]);
     updateInspector(true);
   } catch (error) { showNotice(String(error)); }
   finally {
     refreshingWorkspace = false;
     button?.removeAttribute("aria-busy");
   }
-  if (original && pane === original && document.activeElement === button) pane.hide(false);
+  if (original && store.pane === original && document.activeElement === button) store.pane.hide(false);
 }
 
 if (desktop) {
@@ -658,10 +650,10 @@ if (desktop) {
     info.removeAttribute("aria-keyshortcuts");
   }
   info.onclick = () => {
-    if (!pane || info.hidden || info.disabled || workspaceMenuOpen()) return;
-    infoInstance = infoInstance ? null : pane.instance;
+    if (!store.pane || info.hidden || info.disabled || workspaceMenuOpen()) return;
+    infoInstance = infoInstance ? null : store.pane.instance;
     updateInspector();
-    pane.hide(false); // Keep the attached renderer as the keyboard target.
+    store.pane.hide(false); // Keep the attached renderer as the keyboard target.
   };
   if (macDesktop) document.addEventListener("keydown", event => {
     if ((window.moomuxNativeMacMenus && window.webkit?.messageHandlers?.moomuxSessionMenu) ||
@@ -710,9 +702,9 @@ function updateDetailLinks(session) {
 
 let detailStatusKey;
 function updateDetailStatus(session, view) {
-  const key = session && online && !switching && !$("placeholder").hidden &&
+  const key = session && store.online && !store.switching && !$("placeholder").hidden &&
     document.body.classList.contains("selected") ?
-    JSON.stringify([host, session.id, view?.git_ok, view?.dirty, view?.unpushed]) : null;
+    JSON.stringify([store.host, session.id, view?.git_ok, view?.dirty, view?.unpushed]) : null;
   if (key === detailStatusKey) return;
   detailStatusKey = key;
   const row = $("detail-change-status");
@@ -741,8 +733,8 @@ function updateDetailStatus(session, view) {
 
 function details() {
   refreshManageActions?.();
-  const session = (snapshot.sessions || []).find(s => s.id === selected);
-  const view = snapshot.views[selected];
+  const session = (store.snapshot.sessions || []).find(s => s.id === store.selected);
+  const view = store.snapshot.views[store.selected];
   updateInspector();
   $("title").textContent = session?.name || (desktop ? "moomux" : "Workspace");
   if (desktop && session) $("title").dataset.stateLabel = stateLabel(view);
@@ -809,9 +801,9 @@ function details() {
     line("Mergeable", word(pr.mergeable, { MERGEABLE: "Yes", CONFLICTING: "Conflicts" }), prFields);
     if (pr.unresolved > 0) line("Unresolved", pr.unresolved, prFields);
   }
-  const parked = updateParkedPicker && session && online && !pane && view?.state === "parked";
+  const parked = updateParkedPicker && session && store.online && !store.pane && view?.state === "parked";
   $("attach").hidden = !session || (!canAttach(view) && !parked);
-  $("attach").disabled = !!parkedLaunch || switching;
+  $("attach").disabled = !!parkedLaunch || store.switching;
   if (phoneClient) {
     const attach = $("attach");
     const label = parked ? "Resume" : "Attach";
@@ -820,16 +812,16 @@ function details() {
       attach.setAttribute("aria-label", parked ? "Resume session" : "Attach terminal");
     }
   }
-  if (updateParkedPicker) updateParkedPicker(parked && !switching && !parkedLaunch ? session.id : null);
-  $("manage").hidden = !online || !session;
+  if (updateParkedPicker) updateParkedPicker(parked && !store.switching && !parkedLaunch ? session.id : null);
+  $("manage").hidden = !store.online || !session;
   if (phoneClient) {
     const { changes, review } = phoneGitActions(session);
     const busy = phoneRequest?.navigation === phoneNavigation;
     $("phone-git-actions").hidden = !session;
     $("detail-review-hint").hidden = !session || canAttach(view);
-    if (phoneTag) updateDetailLinks(online && !switching ? session : null);
-    $("phone-detail-edits").hidden = !session || !online;
-    $("phone-detail-lifecycle").hidden = !session || !online;
+    if (phoneTag) updateDetailLinks(store.online && !store.switching ? session : null);
+    $("phone-detail-edits").hidden = !session || !store.online;
+    $("phone-detail-lifecycle").hidden = !session || !store.online;
     $("detail-folder").lastElementChild.textContent = session?.folder || "None";
     $("detail-pin").textContent = session?.pinned ? "Unpin" : "Pin to Top";
     $("detail-protect").textContent = session?.protected ? "Unprotect" : "Protect from Deletion";
@@ -845,7 +837,7 @@ function details() {
   $("create-hint").hidden = !hint;
   $("create-hint-text").textContent = hint || "";
   // Projects are added on the computer; the phone's + stays off until one exists.
-  $("new").disabled = !online || noPhoneProjects();
+  $("new").disabled = !store.online || noPhoneProjects();
 }
 function noPhoneProjects() {
   return phoneClient && !!phoneProjects && Object.keys(phoneProjects).length === 0;
@@ -854,7 +846,7 @@ function noPhoneProjects() {
 function draw() {
   const connection = $("phone-connection");
   if (connection) {
-    const state = online && !snapshot.err ? "Connected" : watchDisconnects || online ? "Connection issue" : "Connecting";
+    const state = store.online && !store.snapshot.err ? "Connected" : watchDisconnects || store.online ? "Connection issue" : "Connecting";
     const healthy = state === "Connected";
     const aside = connection.closest("aside");
     if (connection.getAttribute("aria-label") !== state) {
@@ -869,16 +861,16 @@ function draw() {
     connection.setAttribute("aria-label", state);
     connection.setAttribute("aria-expanded", String(aside.classList.contains("show-status")));
   }
-  updateCoreSettings?.(online && !switching);
+  updateCoreSettings?.(store.online && !store.switching);
   updatePhoneSettings?.();
-  updateDesktopConnection?.(online && !switching);
+  updateDesktopConnection?.(store.online && !store.switching);
   details();
   const query = $("search").value.trim().toLowerCase();
   const projects = new Map();
-  for (const s of snapshot.sessions || []) {
+  for (const s of store.snapshot.sessions || []) {
     if (!matchesFilter(s, query, $("archived").checked)) continue;
     if (!projects.has(s.project)) projects.set(s.project, []);
-    const view = snapshot.views[s.id];
+    const view = store.snapshot.views[s.id];
     const badges = sessionBadges(s, view, supportsLenses, phoneClient);
     if (supportsLenses && s.archived && query) badges.push({text:"▤", title:"Archived"});
     projects.get(s.project).push({
@@ -889,18 +881,18 @@ function draw() {
       plain: phoneClient && phoneProjects?.[s.project]?.kind === "plain",
     });
   }
-  lens.disabled = !supportsLenses || !snapshot.folder_rows?.length;
-  lens.checked = !lens.disabled && folderFirst;
+  lens.disabled = !supportsLenses || !store.snapshot.folder_rows?.length;
+  lens.checked = !lens.disabled && store.folderFirst;
   folderProjects.disabled = phoneClient && !lens.checked;
   organization?.update?.();
   if (sessionEdit) sessionEdit.update();
-  const emptyFolders = lens.checked && !query ? folds.emptyFolders(snapshot.sessions || []) : [];
+  const emptyFolders = lens.checked && !query ? folds.emptyFolders(store.snapshot.sessions || []) : [];
   const orderedProjects = supportsLenses && !lens.checked ? projectGroupsInOrder(projects, folds.config) : projects;
-  const layout = sessionGroups(orderedProjects, supportsLenses && snapshot.rows, lens.checked && snapshot.folder_rows, emptyFolders, folderProjects.checked);
+  const layout = sessionGroups(orderedProjects, supportsLenses && store.snapshot.rows, lens.checked && store.snapshot.folder_rows, emptyFolders, folderProjects.checked);
   const groups = folds.prepare(layout, lens.checked, supportsLenses && !query);
-  updateListState({ online, failed: watchDisconnects > 0, sessionCount: snapshot.sessions?.length || 0,
+  updateListState({ online: store.online, failed: watchDisconnects > 0, sessionCount: store.snapshot.sessions?.length || 0,
     hasRows: projects.size > 0, query, archived: $("archived").checked });
-  const signature = JSON.stringify([selected, groups, lens.checked, projectEmoji, online, folds.pending, !!query]);
+  const signature = JSON.stringify([store.selected, groups, lens.checked, projectEmoji, store.online, folds.pending, !!query]);
   if (signature === listSignature) {
     macBatch?.refresh();
     phoneBatch?.refresh();
@@ -921,13 +913,13 @@ function draw() {
     const heading = document.createElement("h2");
     heading.textContent = groupName;
     if (supportsLenses && kind === "project") {
-      heading.draggable = macDesktop && online;
+      heading.draggable = macDesktop && store.online;
       heading.dataset.dragProject = groupName;
     }
     if (kind === "project") addProjectEmoji(heading, groupName);
-    if (supportsLenses) folds.disclosure(heading, kind, groupName, "", folded, sessions.length, !online || !!query);
+    if (supportsLenses) folds.disclosure(heading, kind, groupName, "", folded, sessions.length, !store.online || !!query);
     const header = folderHeader(heading, kind, groupName, "");
-    if (phoneClient && online && kind === "project") header.append(organization.reorderHandle(groupName));
+    if (phoneClient && store.online && kind === "project") header.append(organization.reorderHandle(groupName));
     items.append(header);
     if (folded) continue;
     let previousSubgroup = "";
@@ -947,7 +939,7 @@ function draw() {
           title.textContent = subgroup;
           if (lens.checked) addProjectEmoji(title, subgroup);
           if (supportsLenses) folds.disclosure(title, subkind, subgroup, groupName, subgroups[subgroup].folded,
-            subgroups[subgroup].count, !online || !!query);
+            subgroups[subgroup].count, !store.online || !!query);
           container.append(folderHeader(title, subkind, subgroup, groupName));
           items.append(container);
         }
@@ -961,11 +953,11 @@ function draw() {
       row.className = "row";
       // Rows under a folder indent one column, so their icons sit under the folder's name.
       if (kind === "folder" || (subgroup && subkind === "folder")) row.classList.add("in-folder");
-      if (supportsLenses && online) {
+      if (supportsLenses && store.online) {
         row.draggable = true;
         row.dataset.sessionId = id;
       }
-      row.setAttribute("aria-current", String(id === selected));
+      row.setAttribute("aria-current", String(id === store.selected));
       row.setAttribute("aria-label", `${name}: ${state}${pinned ? ", pinned" : ""}`);
       const dot = supportsLenses ? stateIcon(state, stateHelp) : document.createElement("span");
       if (!supportsLenses) dot.className = `dot ${state}`;
@@ -979,21 +971,21 @@ function draw() {
         pin.title = "Pinned";
         row.append(pin);
       }
-      if (macDesktop && online) {
+      if (macDesktop && store.online) {
         row.setAttribute("aria-haspopup", "menu");
         row.setAttribute("aria-keyshortcuts", "Shift+F10 ContextMenu");
       }
-      if (refreshPhoneRowMenu && online) row.setAttribute("aria-keyshortcuts", "Shift+F10 ContextMenu");
+      if (refreshPhoneRowMenu && store.online) row.setAttribute("aria-keyshortcuts", "Shift+F10 ContextMenu");
       row.onclick = event => {
-        if (macDesktop && (event.metaKey || event.shiftKey) && online) return macBatch.pick(id, event.shiftKey);
+        if (macDesktop && (event.metaKey || event.shiftKey) && store.online) return macBatch.pick(id, event.shiftKey);
         // A phone row is a direct request for its terminal when the session is live.
         if (!(macDesktop && event.ctrlKey)) selectSession(id, { explicit: phoneClient });
       };
       // Swift's DoubleClickCatcher: attach a live session, or start a parked one.
       if (macDesktop) row.ondblclick = event => {
-        if (event.metaKey || event.shiftKey || event.ctrlKey || macBatch.active || !online) return;
+        if (event.metaKey || event.shiftKey || event.ctrlKey || macBatch.active || !store.online) return;
         selectSession(id);
-        if (selected === id && !pane && !parkedLaunch) $("attach").click();
+        if (store.selected === id && !store.pane && !parkedLaunch) $("attach").click();
       };
       if (badges.length) row.setAttribute("aria-description", badges.map(badge => badge.label || badge.title).join(", "));
       if (linked) {
@@ -1008,7 +1000,7 @@ function draw() {
         };
       }
       for (const badge of badges) row.append(drawBadge(badge, openRowTag));
-      if (phoneClient && online) {
+      if (phoneClient && store.online) {
         const group = document.createElement("div");
         group.className = "session-with-details";
         group.append(row);
@@ -1057,7 +1049,7 @@ async function watch() {
   let readingConfig;
   let watching = true;
   refreshListConfig = async function refreshProjectConfig(force = false) {
-    if (!supportsLenses || (!force && (!snapshot.sessions?.length || Date.now() < nextConfigRefresh))) return;
+    if (!supportsLenses || (!force && (!store.snapshot.sessions?.length || Date.now() < nextConfigRefresh))) return;
     if (readingConfig) {
       if (!force) return;
       await readingConfig.catch(() => {});
@@ -1090,22 +1082,22 @@ async function watch() {
       updateReleaseNotes?.(null);
       if (terminalColors) terminalColors.disconnect();
       phoneNavigation++;
-      online = false;
+      store.online = false;
       updateUsage?.(null);
       watchDisconnects++;
-      $("status").textContent = `${computerLabel(activeComputer)} · Could not load sessions: ${next.err}`;
+      $("status").textContent = `${computerLabel(store.activeComputer)} · Could not load sessions: ${next.err}`;
       draw();
       return;
     }
-    if (!online && terminalColors) terminalColors.reconnect();
-    online = true;
-    snapshot = next;
-    if (phoneClient && host && !next.err) {
+    if (!store.online && terminalColors) terminalColors.reconnect();
+    store.online = true;
+    store.snapshot = next;
+    if (phoneClient && store.host && !next.err) {
       const sessions = (next.sessions || []).map(s => s.id);
       const signature = JSON.stringify(sessions);
       if (signature !== browserSessions) {
         browserSessions = signature;
-        invoke("sweep_phone_browsers", { host, sessions }).catch(() => { browserSessions = undefined; });
+        invoke("sweep_phone_browsers", { host: store.host, sessions }).catch(() => { browserSessions = undefined; });
       }
     }
     updateReleaseNotes?.(next);
@@ -1127,18 +1119,18 @@ async function watch() {
     phoneNotices?.resolve();
   };
   try {
-    await invoke("watch", { host, snapshots });
+    await invoke("watch", { host: store.host, snapshots });
   } catch (error) {
     watching = false;
     updateReleaseNotes?.(null);
     if (terminalColors) terminalColors.disconnect();
     themeCatalogue = undefined;
     phoneNavigation++;
-    online = false;
+    store.online = false;
     updateUsage?.(null);
     watchDisconnects++;
-    const hint = phoneClient && iphoneConnectionHint(error, computerName(activeComputer), answered);
-    $("status").textContent = hint || `${computerLabel(activeComputer)} disconnected · ${error}`;
+    const hint = phoneClient && iphoneConnectionHint(error, computerName(store.activeComputer), answered);
+    $("status").textContent = hint || `${computerLabel(store.activeComputer)} disconnected · ${error}`;
     draw();
     watchRetry = setTimeout(() => { watchRetry = 0; watch(); }, 2000);
   }
@@ -1147,8 +1139,8 @@ async function watch() {
 // Coming back to the foreground, the Watch socket may be dead without knowing
 // it yet. refresh_watch ends a dead one, so the retry above reconnects.
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden || switching) return;
-  invoke("refresh_watch", {host}).catch(error => {
+  if (document.hidden || store.switching) return;
+  invoke("refresh_watch", {host: store.host}).catch(error => {
     if (watchRetry && String(error).includes("No active session list")) {
       clearTimeout(watchRetry);
       watchRetry = 0;
@@ -1159,17 +1151,17 @@ document.addEventListener("visibilitychange", () => {
 
 function showSessionCount() {
   const computer = document.createElement("span");
-  computer.textContent = `${computerLabel(activeComputer)} · `;
-  if (!snapshot.err) computer.className = "connection-host";
-  $("status").replaceChildren(computer, `${(snapshot.sessions || []).length} sessions`);
-  if (snapshot.err) $("status").append(` · ${snapshot.err}`);
+  computer.textContent = `${computerLabel(store.activeComputer)} · `;
+  if (!store.snapshot.err) computer.className = "connection-host";
+  $("status").replaceChildren(computer, `${(store.snapshot.sessions || []).length} sessions`);
+  if (store.snapshot.err) $("status").append(` · ${store.snapshot.err}`);
 }
 
 function closePane() {
-  if (pane) release(selected, pane, false);
+  if (store.pane) release(store.selected, store.pane, false);
 }
 
-function detachPane(id = selected) {
+function detachPane(id = store.selected) {
   const retained = panes.get(id);
   if (!retained) return;
   manualAttach.add(id);
@@ -1179,10 +1171,10 @@ function detachPane(id = selected) {
 
 function release(id, retained, streamEnded = true) {
   let buriedLevel = false;
-  if (retained === pane && showingPaneDetails) {
+  if (retained === store.pane && store.showingPaneDetails) {
     // The stream ended under Details. A dead pane then leaves for the list
     // below, dropping this history level with the terminal's.
-    showingPaneDetails = false;
+    store.showingPaneDetails = false;
     resetPaneBackButton();
     buriedLevel = history.state?.paneDetails === retained.instance;
   }
@@ -1190,8 +1182,8 @@ function release(id, retained, streamEnded = true) {
   const { instance, dispose } = retained;
   dispose();
   invoke("detach", { instance }).catch(console.error);
-  if (retained !== pane) return;
-  pane = null;
+  if (retained !== store.pane) return;
+  store.pane = null;
   $("terminal").hidden = true;
   $("placeholder").hidden = false;
   $("detach").hidden = true;
@@ -1209,7 +1201,7 @@ function release(id, retained, streamEnded = true) {
 
 function openPane(explicit = false, justLaunched = false) {
   phoneNavigation++;
-  if (switching) return;
+  if (store.switching) return;
   closePane();
   $("pane-error").textContent = "";
   // getRandomValues is available even on WKWebView versions that do not
@@ -1224,10 +1216,10 @@ function openPane(explicit = false, justLaunched = false) {
   const bytes = new Channel();
   const reconnected = new Channel();
   const streamNotice = new Channel();
-  streamNotice.onmessage = message => { if (pane?.instance === instance) showNotice(message); };
+  streamNotice.onmessage = message => { if (store.pane?.instance === instance) showNotice(message); };
   let streamGeneration = 0;
   reconnected.onmessage = generation => { streamGeneration = generation; };
-  const id = selected;
+  const id = store.selected;
   manualAttach.delete(id);
   const surface = document.createElement("div");
   surface.className = "terminal-surface";
@@ -1235,35 +1227,35 @@ function openPane(explicit = false, justLaunched = false) {
   $("terminal").append(surface);
   const current = () => panes.get(id)?.instance === instance;
   let visibilityEpoch = 0;
-  const visible = () => current() && pane?.instance === instance && selected === id && !switching &&
-    !showingPaneDetails && !document.querySelector("dialog[open]");
-  const foreground = () => visible() && online;
+  const visible = () => current() && store.pane?.instance === instance && store.selected === id && !store.switching &&
+    !store.showingPaneDetails && !document.querySelector("dialog[open]");
+  const foreground = () => visible() && store.online;
   function capturePane() {
-    const epoch = visibilityEpoch, generation = streamGeneration, disconnects = watchDisconnects, originalHost = host;
-    return () => foreground() && originalHost === host && epoch === visibilityEpoch &&
+    const epoch = visibilityEpoch, generation = streamGeneration, disconnects = watchDisconnects, originalHost = store.host;
+    return () => foreground() && originalHost === store.host && epoch === visibilityEpoch &&
       generation === streamGeneration && disconnects === watchDisconnects;
   }
   const phoneGhostty = phoneGhosttyBridge && phoneUsesGhostty() ? phoneGhosttyBridge : null;
   const native = $("renderer").value === "native" || !!phoneGhostty;
-  const begin = (cols, rows) => !switching && invoke("attach", { request: {host, id, instance, cols, rows, native, explicit}, bytes, reconnected, streamNotice })
+  const begin = (cols, rows) => !store.switching && invoke("attach", { request: {host: store.host, id, instance, cols, rows, native, explicit}, bytes, reconnected, streamNotice })
     .catch(error => {
-      if (pane?.instance !== instance) return;
+      if (store.pane?.instance !== instance) return;
       $("pane-error").textContent = String(error);
       if (phoneClient) showNotice(String(error)); // The screen closes next; keep the reason.
     })
     .finally(() => {
       if (!current()) return;
-      if (macDesktop && !host) manualAttach.add(id);
+      if (macDesktop && !store.host) manualAttach.add(id);
       release(id, panes.get(id));
     });
   // Serialize input and resize IPC calls so a paste cannot overtake a keystroke.
   let pending = Promise.resolve();
   const send = (method, args, stillCurrent) => {
     // A delayed IPC call can outlive both the outage and the next Watch tick.
-    const remoteKeys = host && method === "keys";
+    const remoteKeys = store.host && method === "keys";
     const watchAtInput = watchDisconnects;
     if (method === "keys") args.generation = streamGeneration;
-    if (remoteKeys && !online) return;
+    if (remoteKeys && !store.online) return;
     pending = pending.then(() => {
       if (current() && (!stillCurrent || stillCurrent()) && (!remoteKeys || watchAtInput === watchDisconnects)) {
         return invoke(method, { instance, ...args });
@@ -1272,15 +1264,15 @@ function openPane(explicit = false, justLaunched = false) {
     return pending;
   };
   function selectMacWindow(delta) {
-    if (foreground() && canAttach(snapshot.views[id])) {
+    if (foreground() && canAttach(store.snapshot.views[id])) {
       sessionAction("SelectWindow", {id, delta}).catch(error => showNotice(String(error)));
     }
   }
   const readMacLink = macDesktop && macTerminalFileReader({
     capture: capturePane, read: path => sessionAction("ReadFile", { id, path }),
     preview: (path, reply) => openTerminalFile(id, path, reply),
-    openCopy: (name, data) => invoke("open_mac_terminal_binary", { host, instance, name, data }),
-    reveal: !host && (path => invoke("reveal_mac_terminal_file", { instance, id, path })),
+    openCopy: (name, data) => invoke("open_mac_terminal_binary", { host: store.host, instance, name, data }),
+    reveal: !store.host && (path => invoke("reveal_mac_terminal_file", { instance, id, path })),
     notice: showNotice,
   });
   const phoneLink = iosClient && {
@@ -1291,10 +1283,10 @@ function openPane(explicit = false, justLaunched = false) {
   };
   if (phoneGhostty) {
     let latestLink = 0;
-    pane = openPhoneGhostty(phoneGhostty, {
+    store.pane = openPhoneGhostty(phoneGhostty, {
       instance, surface, visible, send, begin, fontSize: savedPhoneTerminalSize(),
       colors: terminalColors,
-      getAgent: () => snapshot.sessions?.find(session => session.id === id)?.agent || "claude",
+      getAgent: () => store.snapshot.sessions?.find(session => session.id === id)?.agent || "claude",
       activateLink: text => {
         const request = ++latestLink;
         const current = capturePane();
@@ -1303,11 +1295,11 @@ function openPane(explicit = false, justLaunched = false) {
       fileOptions: { capturePane, save: payload => sessionAction("SaveFile", payload),
         trigger: $("pane-attach-files"), notice: showNotice },
     });
-    pane.rendererLabel = "Ghostty";
-    panes.set(id, pane);
-    pane.awaitingLive = justLaunched && snapshot.views[id]?.state === "parked";
+    store.pane.rendererLabel = "Ghostty";
+    panes.set(id, store.pane);
+    store.pane.awaitingLive = justLaunched && store.snapshot.views[id]?.state === "parked";
     updateInspector();
-    pane.open();
+    store.pane.open();
     return;
   }
   if (native) {
@@ -1323,7 +1315,7 @@ function openPane(explicit = false, justLaunched = false) {
     const place = op => {
       const rect = surface.getBoundingClientRect();
       if (rect.width && rect.height) handler.postMessage({
-        op, instance, remote: !!host, ...rect.toJSON(), viewportWidth: innerWidth, viewportHeight: innerHeight,
+        op, instance, remote: !!store.host, ...rect.toJSON(), viewportWidth: innerWidth, viewportHeight: innerHeight,
       });
     };
     const observer = new ResizeObserver(() => place("layout"));
@@ -1350,9 +1342,9 @@ function openPane(explicit = false, justLaunched = false) {
       } else if (keys && attached) send("keys", {data: keys});
     };
     let currentDrop;
-    pane = { instance, renderer: "native", rendererLabel: "Ghostty", syncModal, async drop(op, name, base64, epoch) {
+    store.pane = { instance, renderer: "native", rendererLabel: "Ghostty", syncModal, async drop(op, name, base64, epoch) {
       if (op === "begin") currentDrop = capturePane();
-      if (!host || !currentDrop?.()) return false;
+      if (!store.host || !currentDrop?.()) return false;
       if (op === "error") showNotice(name);
       if (op === "file") {
         const same = currentDrop;
@@ -1381,8 +1373,8 @@ function openPane(explicit = false, justLaunched = false) {
       window.removeEventListener("ghostty-input", input);
       handler.postMessage({op: "close", instance});
     }};
-    panes.set(id, pane);
-    pane.awaitingLive = justLaunched && snapshot.views[id]?.state === "parked";
+    panes.set(id, store.pane);
+    store.pane.awaitingLive = justLaunched && store.snapshot.views[id]?.state === "parked";
     if (desktop && revealHints.delete(id)) infoInstance = instance;
     updateInspector();
     window.addEventListener("ghostty-input", input);
@@ -1432,7 +1424,7 @@ function openPane(explicit = false, justLaunched = false) {
     // its size, start and end, so a command planted in output is seen before a paste.
     writeText(selection, text) {
       if (!text || !(selection === "" || selection.includes("c"))) return;
-      if (!current() || pane?.instance !== instance || surface.inert) return;
+      if (!current() || store.pane?.instance !== instance || surface.inert) return;
       const android = window.moomuxAndroidClipboard;
       const write = android ? Promise.resolve(android.postMessage(text))
         : invoke("write_clipboard", { text }).catch(() => navigator.clipboard.writeText(text));
@@ -1486,22 +1478,22 @@ function openPane(explicit = false, justLaunched = false) {
   if (macDesktop) terminal.textarea.setAttribute("aria-description", $("manage").title);
   const disposeMacSwipe = macDesktop && installMacXtermSwipe(terminal, instance, foreground, selectMacWindow);
   if (macDesktop) installMacTerminalDrop(surface, {
-    remote: !!host, openCode: snapshot.sessions?.find(session => session.id === id)?.agent === "opencode",
+    remote: !!store.host, openCode: store.snapshot.sessions?.find(session => session.id === id)?.agent === "opencode",
     capture: capturePane, focus: () => terminal.focus(), paste: text => terminal.paste(text),
     save: payload => sessionAction("SaveFile", payload), notice: showNotice,
   });
   const cancelLinks = iosClient && installPhoneTerminalLinks(terminal, {
     ...phoneLink,
-    current: () => current() && pane?.instance === instance && online && !switching && !surface.inert,
+    current: () => current() && store.pane?.instance === instance && store.online && !store.switching && !surface.inert,
   });
   // Observe before pinch takes ownership of a second finger.
   const disposeSwipe = iosClient && installPhoneWindowSwipe(surface, terminal, capturePane, cancelLinks,
     delta => {
-      if (snapshot.sessions?.some(s => s.id === id) && canAttach(snapshot.views[id])) {
+      if (store.snapshot.sessions?.some(s => s.id === id) && canAttach(store.snapshot.views[id])) {
         sessionAction("SelectWindow", { id, delta }).catch(() => {});
       }
     }, () => {
-      if (history.state?.phoneSession === id && history.state.host === host) $("back").click();
+      if (history.state?.phoneSession === id && history.state.host === store.host) $("back").click();
     });
   const disposeSize = phoneClient && installPhoneTerminalSize(terminal, fit, surface);
   const disposeScroll = phoneClient && installPhoneTerminalScroll(surface, terminal);
@@ -1517,11 +1509,11 @@ function openPane(explicit = false, justLaunched = false) {
     return androidKeys ? androidKeys(event) : true;
   });
   const keybar = installKeybar(terminal, ios || android
-    ? () => snapshot.sessions?.find(session => session.id === id)?.agent || "claude"
+    ? () => store.snapshot.sessions?.find(session => session.id === id)?.agent || "claude"
     : null, phoneClient ? {
       capturePane() {
-        const generation = streamGeneration, disconnects = watchDisconnects, originalHost = host;
-        return () => current() && pane?.instance === instance && originalHost === host && online && !switching &&
+        const generation = streamGeneration, disconnects = watchDisconnects, originalHost = store.host;
+        return () => current() && store.pane?.instance === instance && originalHost === store.host && store.online && !store.switching &&
           generation === streamGeneration && disconnects === watchDisconnects;
       },
       save: payload => sessionAction("SaveFile", payload),
@@ -1531,7 +1523,7 @@ function openPane(explicit = false, justLaunched = false) {
     if (current()) terminal.write(new Uint8Array(buffer));
   };
   const observer = new ResizeObserver(() => { if (!surface.inert && surface.clientWidth) fit.fit(); });
-  pane = { instance, renderer: "web", get rendererLabel() { return `xterm.js (${webgl ? "WebGL" : "DOM"})`; },
+  store.pane = { instance, renderer: "web", get rendererLabel() { return `xterm.js (${webgl ? "WebGL" : "DOM"})`; },
     pickFiles: keybar.pickFiles, keyboardDismissed: keybar.keyboardDismissed, zoom(command) {
     if (!macDesktop || !visible()) return;
     const size = command === "zoom-reset" ? macFontSize :
@@ -1547,7 +1539,7 @@ function openPane(explicit = false, justLaunched = false) {
   }, setScreenReader(enabled) {
     terminal.options.screenReaderMode = enabled;
   }, hide(hidden, { switchingSession = false } = {}) {
-    if (!hidden && showingPaneDetails) return;
+    if (!hidden && store.showingPaneDetails) return;
     if (hidden && switchingSession) dropWebgl();
     if (!hidden) startWebgl();
     if (hidden) visibilityEpoch++;
@@ -1558,8 +1550,8 @@ function openPane(explicit = false, justLaunched = false) {
     surface.style.visibility = hidden ? "hidden" : "";
     if (!hidden) { if (staleGlyphs) refreshGlyphs(); fit.fit(); terminal.focus(); }
   }, dispose() { if (terminalColors) terminalColors.detach(terminal); if (disposeSwipe) disposeSwipe(); if (disposeMacSwipe) disposeMacSwipe(); if (disposeSize) disposeSize(); if (disposeScroll) disposeScroll(); if (phoneSelection) phoneSelection.dispose(); keybar.dispose(); glyphEvents.abort(); observer.disconnect(); terminal.dispose(); surface.remove(); } };
-  panes.set(id, pane);
-  pane.awaitingLive = justLaunched && snapshot.views[id]?.state === "parked";
+  panes.set(id, store.pane);
+  store.pane.awaitingLive = justLaunched && store.snapshot.views[id]?.state === "parked";
   if (desktop && revealHints.delete(id)) infoInstance = instance;
   updateInspector();
   begin(terminal.cols, terminal.rows);
@@ -1571,14 +1563,14 @@ function openPane(explicit = false, justLaunched = false) {
 }
 
 if (macDesktop) window.moomuxGhosttyDrop = (instance, op, name, base64, epoch) =>
-  pane?.instance === instance && pane.drop ? pane.drop(op, name, base64, epoch) : false;
+  store.pane?.instance === instance && store.pane.drop ? store.pane.drop(op, name, base64, epoch) : false;
 
 async function launchParked(agent) {
-  const id = selected, navigation = phoneNavigation;
-  if (!updateParkedPicker || parkedLaunch || pane || !online || switching || snapshot.views[id]?.state !== "parked") return;
+  const id = store.selected, navigation = phoneNavigation;
+  if (!updateParkedPicker || parkedLaunch || store.pane || !store.online || store.switching || store.snapshot.views[id]?.state !== "parked") return;
   parkedLaunch = id;
-  const current = () => selected === id && phoneNavigation === navigation && online && !switching &&
-    !pane && !document.querySelector("dialog[open]") && snapshot.sessions.some(session => session.id === id);
+  const current = () => store.selected === id && phoneNavigation === navigation && store.online && !store.switching &&
+    !store.pane && !document.querySelector("dialog[open]") && store.snapshot.sessions.some(session => session.id === id);
   $("pane-error").textContent = "";
   details();
   try {
@@ -1595,12 +1587,12 @@ async function launchParked(agent) {
     details();
   }
 }
-$("attach").onclick = () => showingPaneDetails ? $("back").click() :
-  updateParkedPicker && snapshot.views[selected]?.state === "parked" ? launchParked() : openPane(true);
+$("attach").onclick = () => store.showingPaneDetails ? $("back").click() :
+  updateParkedPicker && store.snapshot.views[store.selected]?.state === "parked" ? launchParked() : openPane(true);
 const renderer = $("renderer");
 const supportsGhostty = macDesktop && !!window.webkit?.messageHandlers?.moomuxGhostty;
 if (supportsGhostty) {
-  const dialogs = new MutationObserver(() => pane?.syncModal?.());
+  const dialogs = new MutationObserver(() => store.pane?.syncModal?.());
   dialogs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
 }
 // xterm.js by default; Ghostty when chosen in Settings.
@@ -1643,25 +1635,25 @@ function returnToList() {
 }
 let leavingPhonePane = false;
 function resetPaneBackButton() {
-  $("back").setAttribute("aria-label", showingPaneDetails ? "Back to terminal" : "‹ Sessions");
-  $("back").title = showingPaneDetails ? "Back to terminal" : "Back to sessions";
+  $("back").setAttribute("aria-label", store.showingPaneDetails ? "Back to terminal" : "‹ Sessions");
+  $("back").title = store.showingPaneDetails ? "Back to terminal" : "Back to sessions";
 }
 function setPaneDetails(show) {
-  showingPaneDetails = show;
+  store.showingPaneDetails = show;
   $("terminal").hidden = show;
   $("placeholder").hidden = !show;
   $("detach").hidden = show;
   $("pane-changes").hidden = show;
   resetPaneBackButton();
   if (show) $("placeholder").scrollTop = 0;
-  pane.hide(show);
+  store.pane.hide(show);
   details();
 }
 $("back").onclick = () => {
   if (!phoneClient || !history.state?.phoneSession) return returnToList();
   if (leavingPhonePane) return;
   // Restore keyboard focus inside the user's tap (WKWebView gesture requirement).
-  if (showingPaneDetails) {
+  if (store.showingPaneDetails) {
     phoneNavigation++;
     setPaneDetails(false);
   }
@@ -1669,28 +1661,28 @@ $("back").onclick = () => {
   history.back();
 };
 if (phoneClient) {
-  $("detail-folder").onclick = () => organization.open(selected, $("detail-folder"));
-  $("detail-rename").onclick = () => sessionEdit.open(selected);
-  $("detail-tags").onclick = () => sessionEdit.open(selected, true);
+  $("detail-folder").onclick = () => organization.open(store.selected, $("detail-folder"));
+  $("detail-rename").onclick = () => sessionEdit.open(store.selected);
+  $("detail-tags").onclick = () => sessionEdit.open(store.selected, true);
   window.addEventListener("moomux-browser-done", ({detail}) => {
-    if (pane?.instance === detail) pane.restoreBrowserFocus?.();
+    if (store.pane?.instance === detail) store.pane.restoreBrowserFocus?.();
   });
   // xterm: iOS raises the keyboard only for a user tap, so let the next tap
   // refocus. Ghostty's native view can take focus back right away.
   window.addEventListener("moomux-preview-done", () =>
-    pane?.keyboardDismissed ? pane.keyboardDismissed() : pane?.restoreBrowserFocus?.());
+    store.pane?.keyboardDismissed ? store.pane.keyboardDismissed() : store.pane?.restoreBrowserFocus?.());
   $("pane-browser").onclick = () => {
-    if (!pane || !$("manage-sheet").open) return;
-    const { instance } = pane;
+    if (!store.pane || !$("manage-sheet").open) return;
+    const { instance } = store.pane;
     $("manage-sheet").close();
     invoke("phone_browser", { instance }).catch(error => showNotice(String(error)));
   };
   $("pane-attach-files").onclick = () => {
-    if (!pane?.pickFiles || !$("manage-sheet").open) return;
+    if (!store.pane?.pickFiles || !$("manage-sheet").open) return;
     $("manage-sheet").close();
-    pane.hide(false);
+    store.pane.hide(false);
     // Opening the shared input must stay in the user's WebKit tap.
-    pane.pickFiles();
+    store.pane.pickFiles();
   };
   $("pane-computer").onclick = () => {
     $("manage-sheet").close();
@@ -1701,9 +1693,9 @@ if (phoneClient) {
     detachPane();
   };
   $("pane-details").onclick = () => {
-    if (!pane || !$("manage-sheet").open) return;
+    if (!store.pane || !$("manage-sheet").open) return;
     $("manage-sheet").close();
-    history.pushState({phoneSession:selected, host, paneDetails:pane.instance}, "");
+    history.pushState({phoneSession:store.selected, host: store.host, paneDetails:store.pane.instance}, "");
     phoneNavigation++;
     setPaneDetails(true);
   };
@@ -1713,15 +1705,15 @@ if (phoneClient) {
   window.addEventListener("popstate", ({state}) => {
     leavingPhonePane = false;
     if (document.body.classList.contains("selected") && document.querySelector("dialog[open]")) {
-      history.pushState({phoneSession:selected, host, ...(showingPaneDetails && {paneDetails:pane.instance})}, "");
+      history.pushState({phoneSession:store.selected, host: store.host, ...(store.showingPaneDetails && {paneDetails:store.pane.instance})}, "");
       return;
     }
-    if (pane && state?.host === host && selected === state.phoneSession) {
+    if (store.pane && state?.host === store.host && store.selected === state.phoneSession) {
       phoneNavigation++;
-      setPaneDetails(state.paneDetails === pane.instance);
+      setPaneDetails(state.paneDetails === store.pane.instance);
       return;
     }
-    if (state?.host === host && snapshot.sessions?.some(s => s.id === state.phoneSession)) {
+    if (state?.host === store.host && store.snapshot.sessions?.some(s => s.id === state.phoneSession)) {
       // A forward gesture restores details without waking or attaching a pane.
       selectSession(state.phoneSession, { detailsOnly: true, autoAttach: false });
     } else returnToList();
@@ -1732,8 +1724,8 @@ function readComputers() {
   try { saved = JSON.parse(localStorage.getItem("computers")); } catch { saved = []; }
   const computers = new Set(Array.isArray(saved) ? saved.map(normalizeHost).filter(Boolean) : []);
   // The previous chooser stored only its active hostname.
-  if (activeComputer && !computers.has(activeComputer)) {
-    computers.add(activeComputer);
+  if (store.activeComputer && !computers.has(store.activeComputer)) {
+    computers.add(store.activeComputer);
     localStorage.setItem("computers", JSON.stringify([...computers]));
   }
   return computers;
@@ -1768,7 +1760,7 @@ if (phoneListToolbar) {
   options.querySelector("#lens-control").after(folderProjectsLabel);
   updatePhoneSettings = installPhoneSettings({ $, menu, options, aside, call: sessionAction,
     ghosttyAvailable: !!phoneGhosttyBridge,
-    connected: () => online && !switching, computer: () => computerName(activeComputer) || "the connected computer",
+    connected: () => store.online && !store.switching, computer: () => computerName(store.activeComputer) || "the connected computer",
     closed: focusCreatedSession });
   $("about-sheet").addEventListener("close", () => menu.focus());
   menu.popoverTargetElement = options;
@@ -1813,8 +1805,8 @@ if (phoneListToolbar) {
   const filters = $("search").parentElement;
   filters.append($("new"));
   phoneBatch = installSessionBatch({list: $("sessions"), phone: {options, menu, filters, trailing},
-    state: () => ({online: online && !switching && !snapshot.err, snapshot}),
-    call: sessionAction, notice: showNotice, hidePane: hidden => pane?.hide?.(hidden)
+    state: () => ({online: store.online && !store.switching && !store.snapshot.err, snapshot: store.snapshot}),
+    call: sessionAction, notice: showNotice, hidePane: hidden => store.pane?.hide?.(hidden)
   });
   const refreshSlot = document.createElement("span");
   recent.before(refreshSlot);
@@ -1841,7 +1833,7 @@ if (phoneListToolbar) {
   updatePhoneComputerTitle();
 }
 function updatePhoneComputerTitle() {
-  if (phoneListToolbar) $("phone-computer-title").textContent = activeComputer ? computerName(activeComputer) : "Computers";
+  if (phoneListToolbar) $("phone-computer-title").textContent = store.activeComputer ? computerName(store.activeComputer) : "Computers";
 }
 function syncPhoneRefreshHosts() {
   if (iosClient && window.moomuxPhoneRefresh) {
@@ -1873,9 +1865,9 @@ function removeComputer(target) {
   syncComputersView();
 }
 async function switchComputer(target, forgotten, fromNotice = false) {
-  if (switching) return;
+  if (store.switching) return;
   if (target && !computers.has(target)) return;
-  if (target === activeComputer) {
+  if (target === store.activeComputer) {
     dismissComputerMenu();
     computersView.close();
     return;
@@ -1884,7 +1876,7 @@ async function switchComputer(target, forgotten, fromNotice = false) {
     showNotice(`${phoneBusy[0]}… Switch computers when it finishes.`);
     return;
   }
-  switching = true;
+  store.switching = true;
   computersView.setBusy(true);
   if (phoneListToolbar) $("phone-computer-menu").setAttribute("aria-busy", "true");
   refreshManageActions?.();
@@ -1898,21 +1890,21 @@ async function switchComputer(target, forgotten, fromNotice = false) {
       localStorage.setItem("host", target);
       if (forgotten) removeComputer(forgotten);
     } catch (error) {
-      await invoke("switch_computer", {host});
+      await invoke("switch_computer", {host: store.host});
       try {
         if (localStorage.getItem("host") !== previousHost) {
           if (previousHost === null) localStorage.removeItem("host");
           else localStorage.setItem("host", previousHost);
         }
       } finally {
-        if (host || localSocket) watch();
+        if (store.host || localSocket) watch();
       }
       throw error;
     }
     location.reload();
     return true;
   } catch (error) {
-    switching = false;
+    store.switching = false;
     computersView.setBusy(false);
     if (phoneListToolbar) $("phone-computer-menu").removeAttribute("aria-busy");
     updateInspector();
@@ -1931,28 +1923,28 @@ const computersView = mountComputers($("computers-root"), { edit: phoneClient, s
   confirm: confirmInDialog,
   notice: showNotice,
   switch: switchComputer,
-  hidePane: () => pane?.hide(true),
+  hidePane: () => store.pane?.hide(true),
   resumePane() {
-    if (!pane || switching || document.querySelector("dialog[open]")) return false;
-    pane.hide(false);
+    if (!store.pane || store.switching || document.querySelector("dialog[open]")) return false;
+    store.pane.hide(false);
     return true;
   },
   saveAddress(target) {
     saveComputer(target);
     syncComputersView();
     // An attached terminal stays on its computer until the user selects a row.
-    return phoneClient && !pane;
+    return phoneClient && !store.pane;
   },
   rename(target, nickname) {
-    if (switching || !computers.has(target)) return;
+    if (store.switching || !computers.has(target)) return;
     localStorage.setItem(`computer-nickname:${target}`, nickname);
     syncPhoneRefreshHosts();
-    if (target === activeComputer && online) showSessionCount();
+    if (target === store.activeComputer && store.online) showSessionCount();
     syncComputersView();
   },
   forget(target) {
-    if (switching || !computers.has(target)) return;
-    if (target === activeComputer) {
+    if (store.switching || !computers.has(target)) return;
+    if (target === store.activeComputer) {
       return switchComputer([...computers].find(saved => saved !== target) || "", target);
     }
     removeComputer(target);
@@ -1970,13 +1962,13 @@ function syncComputersView() {
   computersView.update(endpoints.map(endpoint => ({
     endpoint,
     label: computerLabel(endpoint),
-    active: endpoint === activeComputer,
+    active: endpoint === store.activeComputer,
     nickname: localStorage.getItem(`computer-nickname:${endpoint}`) || "",
     advertisedName: localStorage.getItem(`computer-name:${endpoint}`) || endpoint,
   })));
 }
 function chooseComputer(trigger) {
-  if (switching || document.querySelector("dialog[open]")) return;
+  if (store.switching || document.querySelector("dialog[open]")) return;
   return computersView.open("combined", trigger ?? $("mac-workspace-options") ?? document.activeElement);
 }
 if (phoneListToolbar) {
@@ -1988,7 +1980,7 @@ if (phoneListToolbar) {
   trigger.setAttribute("aria-haspopup", "menu");
   menu.addEventListener("beforetoggle", event => {
     if (event.newState === "open") {
-      if (switching) event.preventDefault();
+      if (store.switching) event.preventDefault();
       else menu.style.setProperty("--computer-menu-top", `${trigger.getBoundingClientRect().top + 12}px`);
       return;
     }
@@ -2003,7 +1995,7 @@ if (phoneListToolbar) {
     const names = targets.map(computerName);
     const duplicates = new Set(names.filter((name, index) => names.indexOf(name) !== index));
     const items = targets.map((target, index) => ({
-      type: "checkbox", checked: target === activeComputer,
+      type: "checkbox", checked: target === store.activeComputer,
       label: duplicates.has(names[index]) ? computerLabel(target) : names[index],
       onSelect(event) {
         // Keep the menu available when the write guard or the endpoint refuses.
@@ -2017,7 +2009,7 @@ if (phoneListToolbar) {
       glyph: '<svg viewBox="0 0 24 24"><path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6v2h2v1H8v-1h2v-2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v9h16V7Z"/></svg>',
       onSelect(event) {
         event.preventDefault();
-        if (switching) return;
+        if (store.switching) return;
         dismissComputerMenu();
         computersView.open("manage", trigger);
       },
@@ -2049,30 +2041,30 @@ async function offerPairing(raw) {
   } catch (error) { title = error.message; }
   const endpoint = link && (link.host.includes(":") ? `[${link.host}]:${link.port}` : `${link.host}:${link.port}`);
   const target = link && normalizeHost(endpoint);
-  const previousPane = pane;
+  const previousPane = store.pane;
   function resumeTerminal() {
-    if (pane === previousPane && !switching && !document.querySelector("dialog[open]")) pane?.hide(false);
+    if (store.pane === previousPane && !store.switching && !document.querySelector("dialog[open]")) store.pane?.hide(false);
   }
-  if (!document.querySelector("dialog[open]")) pane?.hide(true);
+  if (!document.querySelector("dialog[open]")) store.pane?.hide(true);
   const answer = await computersView.offerPairing({
     title, valid: Boolean(target), name: link?.name,
     address: link ? (link.port === 45876 ? link.host : endpoint) : "",
   }, connected => {
-    if (connected && target === activeComputer) computersView.close();
-    if (!connected || target === activeComputer) resumeTerminal();
+    if (connected && target === store.activeComputer) computersView.close();
+    if (!connected || target === store.activeComputer) resumeTerminal();
   });
   try {
-    if (answer && !switching) {
+    if (answer && !store.switching) {
       saveComputer(target);
       localStorage.setItem(`computer-name:${target}`, answer.name);
       syncPhoneRefreshHosts();
       syncComputersView();
-      if (target === activeComputer && online) showSessionCount();
+      if (target === store.activeComputer && store.online) showSessionCount();
       await switchComputer(target);
     }
   } finally {
     // A failed handoff returns to the previous terminal.
-    if (answer && target !== activeComputer) resumeTerminal();
+    if (answer && target !== store.activeComputer) resumeTerminal();
   }
 }
 
@@ -2082,11 +2074,11 @@ const pendingPairingKey = "pending-pairing-links";
 let pairingWork = Promise.resolve();
 function schedulePairing(readLinks) {
   pairingWork = pairingWork.then(async () => {
-    if (switching) return;
+    if (store.switching) return;
     const queue = JSON.parse(sessionStorage.getItem(pendingPairingKey) || "[]");
     queue.push(...await readLinks());
     sessionStorage.setItem(pendingPairingKey, JSON.stringify(queue));
-    while (!switching && queue.length) {
+    while (!store.switching && queue.length) {
       const raw = queue.shift();
       sessionStorage.setItem(pendingPairingKey, JSON.stringify(queue));
       await offerPairing(raw);
@@ -2124,8 +2116,9 @@ const phoneBusy = [];
 const busyLabels = { EnsureTmux: "Starting tmux", StartFresh: "Starting fresh", KillTmux: "Killing tmux",
   DeleteSession: "Deleting session", CreateSession: "Creating session", AddProject: "Add project",
   UpdateProject: "Update project", RemoveProject: "Remove project" };
+store.dispatch = sessionAction;
 function sessionAction(method, args) {
-  const work = invoke("session_action", { host, action: args ? {method, args} : {method} });
+  const work = invoke("session_action", { host: store.host, action: args ? {method, args} : {method} });
   // Slow writes and settings saves show a spinner in the Mac toolbar, as Swift's `busy` does.
   const label = macDesktop && (busyLabels[method] || (/^Set(?!Session|Folder|Project)/.test(method) && "Saving"));
   if (label) { const end = desktopToolbar.busy(label); work.then(end, end); }
@@ -2143,60 +2136,60 @@ function showNotice(message, options) { notices.show(message, options); }
 $("recent-messages").hidden = !desktop && !phoneListToolbar;
 $("recent-messages").onclick = notices.open;
 let pendingCreatedId, attachWhenLive;
-const openDesktopSettings = desktop ? installDesktopSettings(hidden => pane?.hide(hidden), focusCreatedSession,
+const openDesktopSettings = desktop ? installDesktopSettings(hidden => store.pane?.hide(hidden), focusCreatedSession,
   macDesktop ? () => invoke("list_font_families") : null, () => {
-    updateCoreSettings(online && !switching);
-    updateDesktopConnection(online && !switching);
+    updateCoreSettings(store.online && !store.switching);
+    updateDesktopConnection(store.online && !store.switching);
   }, macDesktop ? updateWaitingMenuEmoji : null) : null;
 function focusCreatedSession() {
   // The Create reply can beat the snapshot where tmux is up, so the new
   // session opens parked on details. Attach once it goes live, if still there.
-  if (attachWhenLive && (attachWhenLive !== selected || pane || switching ||
+  if (attachWhenLive && (attachWhenLive !== store.selected || store.pane || store.switching ||
       (phoneClient && !document.body.classList.contains("selected")))) attachWhenLive = null;
-  if (attachWhenLive && canAttach(snapshot.views[attachWhenLive])) {
+  if (attachWhenLive && canAttach(store.snapshot.views[attachWhenLive])) {
     attachWhenLive = null;
     openPane();
   }
   if (!pendingCreatedId) return;
   const shouldFocus = autofocusNewSession() &&
     (phoneClient ? !document.body.classList.contains("selected") : desktop);
-  if (!shouldFocus || switching) {
+  if (!shouldFocus || store.switching) {
     pendingCreatedId = null;
     return;
   }
   // The watch can deliver the new row before or after the Create reply.
   if ($("settings-sheet").open || $("phone-settings").open) return;
-  if (!snapshot.views[pendingCreatedId]?.state || !snapshot.sessions?.some(s => s.id === pendingCreatedId)) return;
+  if (!store.snapshot.views[pendingCreatedId]?.state || !store.snapshot.sessions?.some(s => s.id === pendingCreatedId)) return;
   const id = pendingCreatedId;
   pendingCreatedId = null;
   selectSession(id);
-  if (!pane && snapshot.views[id].state === "parked") attachWhenLive = id;
+  if (!store.pane && store.snapshot.views[id].state === "parked") attachWhenLive = id;
 }
 const { showChanges, openTerminalFile, askDelete } = installForms({
-  canCreate: () => online && !switching && !noPhoneProjects(),
-  reviewTarget: id => online && !switching && selected === id &&
-    snapshot.sessions?.find(s => s.id === id),
-  sessionById: id => online && !switching && snapshot.sessions?.find(s => s.id === id),
-  onDeleted: id => { if (phoneClient && selected === id) $("back").click(); },
-  reviewLive: id => ["working", "needs-input", "background", "done"].includes(snapshot.views[id]?.state),
+  canCreate: () => store.online && !store.switching && !noPhoneProjects(),
+  reviewTarget: id => store.online && !store.switching && store.selected === id &&
+    store.snapshot.sessions?.find(s => s.id === id),
+  sessionById: id => store.online && !store.switching && store.snapshot.sessions?.find(s => s.id === id),
+  onDeleted: id => { if (phoneClient && store.selected === id) $("back").click(); },
+  reviewLive: id => ["working", "needs-input", "background", "done"].includes(store.snapshot.views[id]?.state),
   phoneTag,
   onManageRefresh: refresh => { refreshManageActions = refresh; },
   sessionEdit, desktop, macDesktop,
   organization,
-  host,
+  host: store.host,
   sessionCreated(id, hint, maySelect) {
     if (hint) createHints.set(id, hint);
     pendingCreatedId = maySelect ? id : null;
     focusCreatedSession();
-    if (selected === id) details();
+    if (store.selected === id) details();
   },
   inspectFiles: phoneClient,
   phoneGit: phoneClient && { available: phoneGitActions, run: runPhoneGit },
   call: sessionAction,
-  hideSurface: hidden => pane?.hide?.(hidden),
+  hideSurface: hidden => store.pane?.hide?.(hidden),
   selection() {
-    const session = (snapshot.sessions || []).find(s => s.id === selected);
-    return session && {...session, state: snapshot.views[selected]?.state};
+    const session = (store.snapshot.sessions || []).find(s => s.id === store.selected);
+    return session && {...session, state: store.snapshot.views[store.selected]?.state};
   },
   notice: showNotice,
 });
@@ -2210,9 +2203,9 @@ function copyNotice(text) {
 }
 
 async function start() {
-  if (localSocket || host) {
+  if (localSocket || store.host) {
     try {
-      await invoke("switch_computer", {host, restoring: true});
+      await invoke("switch_computer", {host: store.host, restoring: true});
       watch();
     } catch (error) {
       $("status").textContent = `Could not open computer: ${error}`;
@@ -2229,33 +2222,33 @@ async function start() {
 function installPhoneNotices() {
   let pending, read = 0, lastVisible;
   function visible() {
-    const id = online && !switching && !document.hidden && document.body.classList.contains("selected") &&
-      pane && !$("terminal").hidden && !document.querySelector("dialog[open]") ? selected : null;
+    const id = store.online && !store.switching && !document.hidden && document.body.classList.contains("selected") &&
+      store.pane && !$("terminal").hidden && !document.querySelector("dialog[open]") ? store.selected : null;
     if (lastVisible === id) return;
     lastVisible = id;
-    invoke("set_phone_visible", {host: activeComputer, id}).catch(console.error);
+    invoke("set_phone_visible", {host: store.activeComputer, id}).catch(console.error);
   }
   async function resolve() {
-    if (!pending || switching) return;
+    if (!pending || store.switching) return;
     const route = pending;
-    if (computers.has(route.host) && route.host !== activeComputer && route.navigation === phoneNavigation) {
+    if (computers.has(route.host) && route.host !== store.activeComputer && route.navigation === phoneNavigation) {
       pending = null;
       // The destination reads the same native token after the switch barrier.
       if (await switchComputer(route.host, undefined, true)) return;
       await invoke("claim_phone_notice", {token:route.token});
       return resolve();
-    } else if (computers.has(route.host) && route.navigation === phoneNavigation && !online) {
+    } else if (computers.has(route.host) && route.navigation === phoneNavigation && !store.online) {
       return;
     }
     pending = null;
     if (!await invoke("claim_phone_notice", {token:route.token})) return;
-    if (route.host !== activeComputer || !computers.has(route.host) || switching || !online ||
+    if (route.host !== store.activeComputer || !computers.has(route.host) || store.switching || !store.online ||
         route.navigation !== phoneNavigation) return;
-    const session = snapshot.sessions?.find(s => s.id === route.id);
-    const state = snapshot.views[route.id]?.state;
+    const session = store.snapshot.sessions?.find(s => s.id === route.id);
+    const state = store.snapshot.views[route.id]?.state;
     if (!session || session.archived || !["needs-input", "working", "done", "background", "parked"].includes(state)) return;
     for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close("cancel");
-    if (state !== "parked" && pane && selected === route.id && !$("terminal").hidden) return;
+    if (state !== "parked" && store.pane && store.selected === route.id && !$("terminal").hidden) return;
     selectSession(route.id, { detailsOnly: state === "parked" });
   }
   async function receive() {
