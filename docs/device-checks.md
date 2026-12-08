@@ -74,7 +74,7 @@ tools/device-checks/ubuntu/lima.sh            # results in .build/device-checks/
 
 `lima.sh` does these steps:
 
-1. It creates the VM `moomux-ubuntu` on first use (8 CPUs, 12 GB memory, 60 GB disk), or
+1. It creates the VM `moomux-ubuntu` on first use (2 CPUs, 4 GB memory, 60 GB disk, with Rosetta on so amd64 binaries run), or
    starts it when it is stopped. Set `LIMA_VM` to use another name.
 2. It copies the working tree into `~/src` in the VM with `tar`. It copies tracked and
    untracked files, not ignored ones.
