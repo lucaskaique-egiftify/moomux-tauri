@@ -52,8 +52,9 @@ test("iPhone list: bottom search and leading filter disclosure respect the safe 
   // The band must not be a positioned layer: WebKit draws that over the scroll indicator.
   assert.deepEqual(await bands.first().evaluate(el => {
     const style = getComputedStyle(el);
-    return [style.backgroundColor, style.position, style.isolation, getComputedStyle(el, "::before").content];
-  }), ["rgb(229, 229, 234)", "static", "auto", "none"]);
+    return [style.backgroundColor, style.position, style.isolation, getComputedStyle(el, "::before").content,
+      style.borderTopLeftRadius, style.borderBottomLeftRadius];
+  }), ["rgb(229, 229, 234)", "static", "auto", "none", "12px", "0px"]);
   assert.ok([left, middle, right, field].every(r => r.height >= 44 && r.width >= 44));
   if (dir) await page.screenshot({ path: `${dir}/safe.png` });
   const archived = page.getByRole("checkbox", { name: "Archived Only" });
