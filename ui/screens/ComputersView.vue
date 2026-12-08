@@ -1,6 +1,7 @@
 <script setup>
 import DrawerGrabber from "../components/DrawerGrabber.vue";
 import { computed, nextTick, ref, shallowRef } from "vue";
+import { phoneClient } from "../platform.js";
 
 const { policy, service } = defineProps({
   policy: { type: Object, required: true },
@@ -245,7 +246,7 @@ defineExpose({ update, setBusy, open, close, scan, offerPairing, isOpen: () => c
         <small id="host-help">Optionally include a port, e.g. studio:45877 or [::1]:45877.</small>
         <div class="buttons">
           <button id="cancel" type="button" data-close :disabled="busy" @click="dismiss">{{ adding ? "Cancel" : "Close" }}</button>
-          <button id="save-computer" :disabled="busy || (policy.edit && !target)">Save computer</button>
+          <button id="save-computer" :disabled="busy || (phoneClient && !target)">Save computer</button>
         </div>
       </form>
       <a id="tailscale-link" href="https://tailscale.com/download" :hidden="!policy.link"

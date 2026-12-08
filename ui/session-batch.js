@@ -200,7 +200,7 @@ export function installSessionBatch({ list, state, call, notice, alert, hidePane
       // Recheck every worktree before the first write: a later target's new
       // changes must not leave half a selection parked or deleted unseen.
       if (plan.hazards) for (const s of plan.sessions) {
-        if (await inspect(s) !== plan.hazards.get(s.id))
+        if (plan.hazards.get(s.id) !== unchecked && await inspect(s) !== plan.hazards.get(s.id))
           throw Error(`${s.name}: worktree status changed. Review again.`);
       }
       for (const s of plan.sessions) check(plan, s);

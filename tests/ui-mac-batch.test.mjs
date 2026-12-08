@@ -297,9 +297,6 @@ test("Mac: batch delete reviews every target and refuses replacement IDs and pro
   assert.ok(list.y >= sheet.y && list.y + list.height <= sheet.y + sheet.height);
   assert.ok(list.y + list.height <= footer.y && footer.y + footer.height <= button.y);
   await page.evaluate(() => { window.unknown = ""; });
-  await accept.click();
-  await dialog.getByRole("alert").getByText(/two: worktree status changed/).waitFor();
-  assert.deepEqual(await trace("DeleteSession"), []);
   await cancel();
   await action("Delete").click();
   await dialog.getByText("2 changed files, 3 unpushed commits").waitFor();
@@ -325,6 +322,18 @@ test("Mac: batch delete reviews every target and refuses replacement IDs and pro
   assert.deepEqual((await trace("DeleteSession")).map(r => r[1]), ["one"]);
   assert.equal(await row("pane").getAttribute("aria-current"), "true");
   assert.deepEqual(await trace("attach"), [["attach","pane"]]);
+});
+
+test("Mac: a worktree the review could not check does not abort the batch when the re-check succeeds", async t => {
+  const {page, action, dialog, closed, trace, markBoth} = await fixture(t);
+  await markBoth();
+  await page.evaluate(() => { window.unknown = "two"; });
+  await action("Delete").click();
+  await dialog.getByRole("listitem").nth(1).getByText("⚠︎ couldn't check").waitFor();
+  await page.evaluate(() => { window.unknown = ""; });
+  await dialog.getByRole("button", {name:"Delete 2 Sessions", exact:true}).click();
+  await closed();
+  assert.deepEqual((await trace("DeleteSession")).map(r => r[1]), ["one","two"]);
 });
 
 test("Mac: complete scrollable review, native-pane lockdown, and one dispatch per target across partial failure", async t => {

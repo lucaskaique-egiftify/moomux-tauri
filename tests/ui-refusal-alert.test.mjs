@@ -18,6 +18,7 @@ async function launch(t, platform, userAgent) {
   page.setDefaultTimeout(8000);
   await page.addInitScript(desktop => {
     localStorage.setItem("host", "fixture");
+    window.refusals = 0;
     if (desktop) { window.moomuxDesktop = window.moomuxLocalSocket = true; localStorage.setItem("macTerminalRenderer", "web"); }
     window.__TAURI__ = { core: { Channel: class {}, async invoke(cmd, args) {
       if (cmd === "take_pairing_links") return [];
@@ -29,7 +30,7 @@ async function launch(t, platform, userAgent) {
       if (cmd === "attach") return new Promise(() => {});
       if (cmd !== "session_action") return [];
       const { method } = args.action;
-      if (method === "SetSessionPinned" || method === "SetProjectCollapsed") throw Error("Fixture refusal");
+      if (method === "SetSessionPinned" || method === "SetProjectCollapsed") throw Error(window.refusals++ ? "Fixture refusal again" : "Fixture refusal");
       if (method === "Config") return { cfg: { projects: { Demo: {} } } };
       if (method === "AgentOptions") return { agents: [{ name: "claude" }] };
       return {};
@@ -83,3 +84,20 @@ for (const [platform, userAgent] of platforms) {
     assert.ok(await page.locator("#notice").isHidden());
   });
 }
+
+test("a second refusal raised right after OK keeps its message when the first close event arrives", async t => {
+  const { page } = await launch(t, "Windows", desktops[1][1]);
+  await page.locator('#sessions .row[data-session-id="a"]').waitFor();
+  const fold = page.locator(".list-disclosure", { hasText: "Demo" }).first();
+  await fold.click();
+  const alert = page.getByRole("alertdialog");
+  await alert.getByText("Fixture refusal").waitFor();
+  // The native close event is queued; the second refusal reopens the dialog before it fires.
+  await page.evaluate(() => {
+    document.querySelector("dialog.refusal-alert button").click();
+    document.querySelector(".list-disclosure").click();
+  });
+  await alert.getByText("Fixture refusal again").waitFor();
+  await page.waitForTimeout(100);
+  assert.equal(await alert.getByText("Fixture refusal again").count(), 1);
+});

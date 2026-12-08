@@ -11,6 +11,8 @@ watch(() => macAlert.message, message => {
   dialog.value.showModal();
 }, { flush: "sync" });
 function closed() {
+  // A native dialog queues its close event. It may already have reopened with a new message.
+  if (dialog.value.open) return;
   macAlert.message = "";
   if (!document.querySelector("dialog[open]")) store.pane?.hide?.(false);
 }
