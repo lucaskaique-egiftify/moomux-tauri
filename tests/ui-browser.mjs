@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 export const appUrl = process.env.MOOMUX_DIST ? new URL(`file://${process.env.MOOMUX_DIST}/index.html`).href : new URL("../dist/index.html", import.meta.url).href;
 const appConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url)));
 export const appCsp = appConfig.app.security.csp;
+export const appVersion = appConfig.version;
 export const chromeLaunchOptions = process.env.CHROME_BIN
   ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" };
 
