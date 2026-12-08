@@ -118,6 +118,16 @@ matches the runner's WebView2 Runtime, and sets a WebView2 policy. Then it runs
 `tools/device-checks/windows/checks.py`. It uploads the screenshots and logs as the artifact
 `windows-device-checks`, also when a check fails.
 
+To run them locally on Apple Silicon, use a Windows 11 Arm64 VM from Lima's Windows template,
+as MergeRight's README describes. Windows' own x64 emulation runs the x64 build there too;
+Rosetta works only in Linux guests. Size it at Windows 11's minimum and raise it only when a
+check needs more:
+
+```sh
+limactl start --yes --timeout=45m --name=moomux-windows --arch=aarch64 --cpus=2 --memory=4 --disk=64 \
+  --set ".images = [{\"location\": \"$windows_iso\", \"arch\": \"aarch64\"}]" template:windows-11
+```
+
 ## Setup pitfalls
 
 | Pitfall | Reason |
