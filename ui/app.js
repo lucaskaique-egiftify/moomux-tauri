@@ -55,8 +55,7 @@ import { installInspectorCommands, installMacSessionCommands, sessionShortcutAll
 import { installPilotMenu } from "./pilot-row-menu.js";
 import { createRowMenu, mountPhoneRowMenu } from "glass-controls";
 import { confirmInDialog } from "./pilot-confirmation.js";
-import { holdAndroidBack } from "./android-back-hold.js";
-import { installBaseBranchBlame, showAlert } from "./refusals.js";
+import { showAlert } from "./refusals.js";
 import { installSessionEdit } from "./session-edit.js";
 import { activateMacTerminalLink, installMacTerminalLinks, macTerminalFileReader } from "./mac-terminal-links.js";
 import { installLocalPathDrop, installMacTerminalDrop, pickAndUploadFiles, uploadDroppedFile } from "./mac-terminal-drop.js";
@@ -269,7 +268,6 @@ const folderFirstOn = () => folderFirstAvailable() && store.folderFirst;
 let refreshListConfig;
 const folds = listFolds(sessionAction, draw, showAlert, () => refreshListConfig(true));
 let phoneBatch;
-installBaseBranchBlame($("create-sheet"));
 const macBatch = desktop ? installSessionBatch({
   list: $("sessions"), state: () => ({online: store.online && !store.switching && !store.snapshot.err, snapshot: store.snapshot, folders: folds.config.folders, selected: store.selected}),
   call: sessionAction, notice: showNotice, alert: showAlert, hidePane: hidden => store.pane?.hide?.(hidden),
@@ -1981,8 +1979,7 @@ function chooseComputerAfterDialogs() {
 if (phoneListToolbar) {
   const trigger = $("computer");
   const menu = $("phone-computer-menu");
-  const back = window.moomuxAndroidRowMenuBack;
-  let unmount, release;
+  let unmount;
   menu.addEventListener("beforetoggle", event => {
     if (event.newState === "open") {
       if (store.switching) event.preventDefault();
@@ -1990,8 +1987,6 @@ if (phoneListToolbar) {
       return;
     }
     if (!unmount) return;
-    release?.();
-    release = undefined;
     unmount();
     unmount = undefined;
   });
@@ -2023,12 +2018,8 @@ if (phoneListToolbar) {
     unmount = mountPhoneRowMenu(menu, {
       label: "Choose computer", items, onReady() {}, onClose: dismissComputerMenu,
     });
-    release = holdAndroidBack();
   });
-  if (back) {
-    window.addEventListener("moomux-android-row-menu-back", dismissComputerMenu);
-    window.addEventListener("pagehide", () => menu.hidePopover());
-  }
+  if (window.moomuxAndroidBack) window.addEventListener("pagehide", () => menu.hidePopover());
   menu.addEventListener("keydown", event => {
     if (event.key !== "Tab") return;
     event.stopPropagation();

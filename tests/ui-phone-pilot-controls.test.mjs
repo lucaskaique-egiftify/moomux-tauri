@@ -16,10 +16,6 @@ for (const platform of ["iPhone", "Android"]) {
       localStorage.setItem("toolbar-refresh-pilot", "off");
       const sessions = Array.from({ length: 9 }, (_, i) => ({ id: String(i), name: `Session ${i}`, project: "Workspace" }));
       window.calls = [];
-      if (platform === "Android") {
-        window.backState = [];
-        window.moomuxAndroidRowMenuBack = { postMessage: state => backState.push(state) };
-      }
       let publish;
       window.__TAURI__ = { core: { Channel: class {}, async invoke(method, args) {
         if (method === "take_pairing_links") return [];
@@ -82,9 +78,7 @@ for (const platform of ["iPhone", "Android"]) {
     await page.keyboard.press("Enter");
     await menu(0).waitFor();
     if (platform === "Android") {
-      assert.equal(await page.evaluate(() => backState.at(-1)), "open");
-      await page.evaluate(() => dispatchEvent(new Event("moomux-android-row-menu-back")));
-      assert.equal(await page.evaluate(() => backState.at(-1)), "close");
+      assert.equal(await page.evaluate(() => window.moomuxAndroidBack()), true);
     } else await page.keyboard.press("Escape");
     await menu(0).waitFor({ state: "hidden" });
     assert.equal(await trigger(0).evaluate(el => document.activeElement === el), true);

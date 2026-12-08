@@ -35,10 +35,8 @@ async function fixture(t, platform = "Mac", colorScheme = "light", {extra = 0, n
     let order = ["Example", "Second"];
     views.one.pr = {state:"MERGED"};
     window.trace = [];
-    window.backState = [];
     window.nativeMessages = [];
     window.copied = [];
-    if (platform === "Android") window.moomuxAndroidRowMenuBack = {postMessage: state => backState.push(state)};
     if (native) {
       localStorage.setItem("macTerminalRenderer", "native");
       window.webkit = {messageHandlers: {moomuxGhostty: {postMessage(message) {
@@ -57,6 +55,7 @@ async function fixture(t, platform = "Mac", colorScheme = "light", {extra = 0, n
       Object.assign(sessions.find(s => s.id === id), patch);
       publish();
     };
+    window.parkFixture = id => { views[id].state = "parked"; publish(); };
     window.__TAURI__ = {core:{Channel:class {}, async invoke(method, args) {
       if (method === "watch") {
         publish = () => args.snapshots.onmessage(structuredClone({sessions, views}));
@@ -388,13 +387,11 @@ test("Android: Back cancels the review and stays locked during pending Delete", 
   await page.evaluate(() => { window.unknown = "two"; });
   await action("Delete (2)").tap();
   const accept = dialog.getByRole("button", {name: "Delete 2 Sessions"});
-  const back = () => page.evaluate(() => dispatchEvent(new Event("moomux-android-row-menu-back")));
+  const back = () => page.evaluate(() => window.moomuxAndroidBack());
   await dialog.getByText("⚠︎ couldn't check").waitFor();
   await capture(page, "android");
-  assert.equal(await page.evaluate(() => backState.at(-1)), "open");
   await back();
   await closed();
-  assert.equal(await page.evaluate(() => backState.at(-1)), "close");
   assert.equal(await row("one").getAttribute("aria-pressed"), "true");
   assert.deepEqual(await trace("DeleteSession"), []);
   await page.evaluate(() => { window.deferDelete = "one"; });
@@ -402,12 +399,28 @@ test("Android: Back cancels the review and stays locked during pending Delete", 
   await accept.tap();
   await page.waitForFunction(() => window.finishDelete);
   await back();
-  assert.equal(await page.evaluate(() => backState.at(-1)), "open");
   assert.ok(await dialog.isVisible());
   await page.evaluate(() => finishDelete());
   await closed();
-  assert.equal(await page.evaluate(() => backState.at(-1)), "close");
   assert.deepEqual((await trace("DeleteSession")).map(entry => entry[1]), ["one", "two"]);
+});
+
+for (const platform of ["Mac", "iPhone", "Android"]) test(`${platform}: Kill tmux shows the error and disables Confirm when a session stops being live`, async t => {
+  const {page, action, dialog, closed, trace, markBoth, phone} = await fixture(t, platform);
+  const tap = locator => platform === "Android" ? locator.tap() : locator.click();
+  await markBoth();
+  if (phone) { await tap(page.getByRole("button", {name:"Actions", exact:true})); await tap(action("Kill tmux")); }
+  else await action("Park").click();
+  const confirm = dialog.getByRole("button", {name:"Kill tmux", exact:true});
+  await dialog.getByRole("heading", {name:"Kill tmux for 2 selected sessions?"}).waitFor();
+  assert.ok(await confirm.isEnabled());
+  await page.evaluate(() => parkFixture("one"));
+  await dialog.getByRole("alert").getByText(/one is no longer live/).waitFor();
+  assert.ok(await confirm.isDisabled());
+  assert.deepEqual(await trace("KillTmux"), []);
+  await tap(dialog.getByRole("button", {name:"Cancel"}));
+  await closed();
+  assert.deepEqual(await trace("KillTmux"), []);
 });
 
 const phones = ["iPhone", "Android"];

@@ -1,19 +1,14 @@
 import { createRowMenu } from "glass-controls";
-import { holdAndroidBack } from "./android-back-hold.js";
 
 export function installPilotMenu(list, sessionFor, itemsFor, notice, setOcclusions,
   { phone = false, menu = createRowMenu() } = {}) {
   const dismiss = phone && document.createElement("div");
-  const back = phone ? window.moomuxAndroidRowMenuBack : null;
   if (dismiss) {
     dismiss.className = "phone-row-menu-dismiss";
     dismiss.setAttribute("aria-hidden", "true");
     dismiss.onclick = () => menu.close(true);
   }
-  if (back) {
-    window.addEventListener("moomux-android-row-menu-back", () => menu.close(true));
-    window.addEventListener("pagehide", () => menu.close());
-  }
+  if (window.moomuxAndroidBack) window.addEventListener("pagehide", () => menu.close());
   const rowFor = id => list.querySelector(`.row[data-session-id="${CSS.escape(id)}"]`);
   const controlFor = row => phone ? row?.parentElement.querySelector(".phone-row-more") : row;
   function phoneMenuPadding() {
@@ -76,9 +71,8 @@ export function installPilotMenu(list, sessionFor, itemsFor, notice, setOcclusio
     const dy = keyboard || phone ? rect.height : event.clientY - rect.top;
     active = { id, name: session.name, signature: JSON.stringify(shape(items)) };
     controlFor(row)?.setAttribute("aria-expanded", "true");
-    const closeWatcher = phone && !back && typeof CloseWatcher === "function" ? new CloseWatcher() : null;
+    const closeWatcher = phone && !window.moomuxAndroidBack && typeof CloseWatcher === "function" ? new CloseWatcher() : null;
     closeWatcher?.addEventListener("close", () => menu.close(true));
-    const release = back && holdAndroidBack();
     if (dismiss) document.body.append(dismiss);
     menu.open({
       label: `Actions for ${session.name}`, items: groups(items, refresh), onBounds: setOcclusions, keyboard,
@@ -90,7 +84,6 @@ export function installPilotMenu(list, sessionFor, itemsFor, notice, setOcclusio
         return new DOMRect(phone ? right : bounds.left + dx, bounds.top + dy, 0, 0);
       },
       onClose(restore) {
-        release?.();
         closeWatcher?.destroy();
         if (dismiss) dismiss.remove();
         active = null;

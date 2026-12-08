@@ -84,7 +84,7 @@
         <label>Name<input name="Name" v-model="fields.Name" :placeholder="namePlaceholder"></label>
         <fieldset id="branches"><legend>Branch</legend>
           <label><span id="create-branch-label">{{ compact ? "Existing branch" : "Resume existing" }}</span><input name="Branch" v-model="fields.Branch" :placeholder="compact ? 'resume, don\'t cut' : 'Existing branch'"></label>
-          <label>Base branch<input name="BaseBranch" v-model="fields.BaseBranch" :disabled="baseDisabled" :placeholder="compact ? 'the repo\'s default' : 'The repo’s default'"></label>
+          <label>Base branch<input name="BaseBranch" ref="baseInput" v-model="fields.BaseBranch" :aria-invalid="blamed || null" :disabled="baseDisabled" :placeholder="compact ? 'the repo\'s default' : 'The repo’s default'"></label>
         </fieldset>
       </div>
       <div class="create-group">
@@ -101,7 +101,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, reactive, ref, shallowRef, triggerRef } from "vue";
+import { computed, nextTick, reactive, ref, shallowRef, triggerRef, watch } from "vue";
 import { store } from "../store.js";
 import { agentLabel, agentMarkClass, levelLabel } from "../labels.js";
 import { attachmentPayload } from "../prepare-attachment.js";
@@ -114,6 +114,10 @@ const blank = () => ({ Project: "", Prompt: "", Name: "", Branch: "", BaseBranch
 const dialog = ref(), form = ref(), body = ref(), prompt = ref(), picker = ref(), trigger = ref(), menu = ref();
 const fields = reactive(blank());
 const error = ref("");
+// Every client outlines the Base branch field and focuses it when the core blames it.
+const baseInput = ref();
+const blamed = computed(() => error.value.includes("fix the base branch field"));
+watch(blamed, b => { if (b) baseInput.value?.focus(); });
 const projectNames = ref([]);
 const version = ref(0); // bumped when the app's state changes under an open sheet
 const bump = () => { version.value++; };

@@ -131,7 +131,7 @@ async function restore(event) {
     const container = scroller();
     const scrollTop = container.scrollTop;
     const confirmed = await props.confirm(dialog.value, {
-      androidBack: true, trigger, destructive: true,
+      trigger, destructive: true,
       title: "Restore Defaults",
       description: props.prompt ? "Remove all your prompt snippets?" : "Replace your terminal snippets with the defaults?",
       confirmLabel: "Restore Defaults",

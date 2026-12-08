@@ -2,7 +2,6 @@ import { nextTick } from "vue";
 import "./snippet-reorder.css";
 import "./prompt-snippets.css";
 import { confirmInDialog } from "./pilot-confirmation.js";
-import { holdAndroidBack } from "./android-back-hold.js";
 import { mountPhoneRowMenu } from "glass-controls";
 import { mountSnippetEditor } from "./screens/snippet-editor-entry.js";
 
@@ -73,8 +72,7 @@ export function installPromptSnippets(form, getAgent) {
   const trigger = form.querySelector("#prompt-snippets");
   const menu = form.querySelector("#prompt-snippet-menu");
   trigger.hidden = false;
-  let unmount, release;
-  const back = window.moomuxAndroidRowMenuBack;
+  let unmount;
   function close() { menu.hidePopover(); }
   function dismiss() {
     close();
@@ -82,11 +80,6 @@ export function installPromptSnippets(form, getAgent) {
   }
   menu.addEventListener("beforetoggle", event => {
     if (event.newState === "open" || !unmount) return;
-    if (back) {
-      window.removeEventListener("moomux-android-row-menu-back", dismiss);
-      release?.();
-      release = undefined;
-    }
     unmount();
     unmount = undefined;
   });
@@ -114,10 +107,6 @@ export function installPromptSnippets(form, getAgent) {
       label: "Prompt snippets", items: [...choices, edit],
       onReady() {}, onClose: dismiss,
     });
-    if (back) {
-      window.addEventListener("moomux-android-row-menu-back", dismiss);
-      release = holdAndroidBack();
-    }
   });
   window.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing || !menu.matches(":popover-open") ||

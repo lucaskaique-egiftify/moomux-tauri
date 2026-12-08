@@ -274,6 +274,11 @@ export function installSessionBatch({ list, state, call, notice, alert, hidePane
     }
   }
 
+  function parkReview(plan, update) {
+    // Keep `update` so a selection that changes while the dialog is open shows the error and disables Confirm.
+    plan.update = update;
+    update({items: plan.sessions.map(s => ({label: `${s.project} · ${s.name}`})), error: plan.invalid || "", disabled: !!plan.invalid});
+  }
   async function begin(kind) {
     if (busy || reviewing() || review) return;
     let sessions = targets();
@@ -303,9 +308,8 @@ export function installSessionBatch({ list, state, call, notice, alert, hidePane
         await confirmInDialog(deleteShell, {title: prompt, description, trigger,
           confirmLabel: deleting ? sessions.length === 1 ? "Delete Session" : `Delete ${sessions.length} Sessions` : "Kill tmux",
           destructive: true, presentation: phone ? "mobile" : "desktop",
-          androidBack: !!phone,
           review: update => deleting ? prepareDelete(plan, update)
-            : update({items: sessions.map(s => ({label: `${s.project} · ${s.name}`})), disabled: false}),
+            : parkReview(plan, update),
           onConfirm: () => execute(plan)});
       } catch (e) { alert(String(e.message || e)); }
       finally {

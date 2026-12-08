@@ -23,10 +23,6 @@ for (const userAgent of ["Macintosh", "iPhone", "Android"]) test(`${userAgent}: 
       violations.push([event.violatedDirective, event.blockedURI]);
     });
   });
-  if (userAgent === "Android") await page.addInitScript(() => {
-    window.backMessages = [];
-    window.moomuxAndroidRowMenuBack = { postMessage: message => backMessages.push(message) };
-  });
   await installDemoBrowser(page, {desktop, agents: [
     {name:"claude", models:["default","sonnet"], thinking:["default","high"]},
     {name:"codex", models:["default","gpt"], thinking:["default","high"]}, {name:"opencode"}, {name:"antigravity"},
@@ -109,8 +105,7 @@ for (const userAgent of ["Macintosh", "iPhone", "Android"]) test(`${userAgent}: 
       assert.equal(await prompt.inputValue(), "Check the release $review  changes  ");
     } else {
       if (userAgent === "Android" && agent === "opencode") {
-        await page.evaluate(() => window.dispatchEvent(new Event("moomux-android-row-menu-back")));
-        assert.deepEqual(await page.evaluate(() => backMessages.slice(-2)), ["open", "close"]);
+        assert.equal(await page.evaluate(() => window.moomuxAndroidBack()), true);
       } else {
         await page.keyboard.press("Escape");
       }
@@ -177,8 +172,7 @@ for (const userAgent of ["Macintosh", "iPhone", "Android"]) test(`${userAgent}: 
   await activate(restore);
   await cancel.waitFor();
   if (userAgent === "Android") {
-    await page.evaluate(() => window.dispatchEvent(new Event("moomux-android-row-menu-back")));
-    assert.deepEqual(await page.evaluate(() => backMessages.slice(-3)), ["open", "open", "close"]);
+    assert.equal(await page.evaluate(() => window.moomuxAndroidBack()), true);
   } else {
     await page.keyboard.press("Escape");
   }

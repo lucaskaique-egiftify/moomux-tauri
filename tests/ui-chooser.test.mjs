@@ -24,10 +24,6 @@ for (const { name, userAgent, desktop, localSocket } of platforms) {
         window.moomuxLocalSocket = localSocket;
         if (host) localStorage.setItem("host", host);
         window.connectionCalls = [];
-        if (android) {
-          window.backState = [];
-          window.moomuxAndroidRowMenuBack = { postMessage: state => backState.push(state) };
-        }
         window.__TAURI__ = { core: {
           Channel: class {},
           async invoke(command, args) {
@@ -50,9 +46,8 @@ for (const { name, userAgent, desktop, localSocket } of platforms) {
         if (name === "mobile") {
           const menu = page.getByRole("menu", { name: "Choose computer" });
           assert.equal(await menu.getByRole("menuitemcheckbox", { checked: true }).innerText(), host);
-          await page.evaluate(() => dispatchEvent(new Event("moomux-android-row-menu-back")));
+          assert.equal(await page.evaluate(() => window.moomuxAndroidBack()), true);
           await menu.waitFor({ state: "hidden" });
-          assert.deepEqual(await page.evaluate(() => backState), ["open", "close"]);
           assert.equal(await page.evaluate(() => document.activeElement.id), "computer");
           await page.locator("#computer").click();
           await menu.getByRole("menuitem", { name: "Manage Computers…" }).click();
