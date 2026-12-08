@@ -33,7 +33,7 @@ export function installSessionBatch({ list, state, call, notice, alert, hidePane
   });
 
   const marked = new Map();
-  let active = false, busy = false, review, anchor;
+  let active = false, busy = false, review, anchor, buttonsSignature;
   const reviewing = () => dialog.open || deleteShell.open;
   function available() {
     const { online, snapshot } = state();
@@ -74,7 +74,7 @@ export function installSessionBatch({ list, state, call, notice, alert, hidePane
       row.setAttribute("aria-pressed", String(marked.has(row.dataset.sessionId)));
     }
     view.menuDisabled = busy || !selection.length;
-    view.buttons = kinds.map(kind => {
+    const buttons = kinds.map(kind => {
       if (kind === "Copy") return { kind, label: phoneLabels.Copy, title: "", disabled: busy || !selection.some(s => s.worktree_path) };
       const [, flag, offLabel] = actions[kind];
       const protectedNames = kind === "Delete" ? selection.filter(s => s.protected).map(s => s.name) : [];
@@ -91,6 +91,9 @@ export function installSessionBatch({ list, state, call, notice, alert, hidePane
       }
       return button;
     });
+    // Assign only a changed list: a new array re-renders the bar on every snapshot.
+    const signature = JSON.stringify(buttons);
+    if (signature !== buttonsSignature) { buttonsSignature = signature; view.buttons = buttons; }
     view.finishedDisabled = busy || !finishedSessions(availableNow).length;
     view.finishedTitle = "Select unprotected sessions with merged or closed pull requests, including archived sessions.";
     if (review && !busy && reviewing()) {

@@ -23,7 +23,7 @@ import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { store } from "../store.js";
 import ParkedAttach from "./ParkedAttach.vue";
 import DomNode from "./DomNode.vue";
-import { checkTimings } from "../check-timings.js";
+import { reuseCheckTimings } from "../check-timings.js";
 import { copyText } from "../clipboard.js";
 import { macDesktop } from "../platform.js";
 import { changeSummary, creationDate, lastOpened, prStatus, webTag } from "../mac-inspector.js";
@@ -54,17 +54,11 @@ const toolTitle = computed(() => tools()?.openDiffTool ? `Open this worktree in 
   "A diff tool can only open a local session");
 const firstPrompt = computed(() => session.value ? view.value?.prompt || session.value.prompt || "" : "");
 
-// Reuse the check-times list while the checks are unchanged, so a snapshot does not rebuild it or reset its clocks.
-let timings;
-const timingsFor = checks => {
-  const key = JSON.stringify(checks);
-  if (timings?.key !== key) timings = { key, node: checkTimings(checks) };
-  return timings.node;
-};
+const timingsFor = reuseCheckTimings();
 const rows = computed(() => {
   tick.value;
   const s = session.value;
-  if (!s) { timings = null; return []; }
+  if (!s) { timingsFor(null); return []; }
   const v = view.value;
   const tmux = (s.tmux_session || "") + (!v || v.state === "parked" ? "  (not running)" : "");
   return [

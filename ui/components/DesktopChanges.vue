@@ -15,7 +15,7 @@ import { installDesktopDiffStream } from "../desktop-diff-stream.js";
 import { loadBookmarks } from "../diff-bookmarks.js";
 import { readBaseText, readWorktreeText } from "../iphone-markdown.js";
 import { registerDialogCommands } from "../mac-session-commands.js";
-import { hasChangesContent, olderChangesRequest, rangeUnsupportedMessage, remoteChangeReader, unknownChanges, unknownChangesRequest } from "../remote-changes.js";
+import { confirmRange, hasChangesContent, olderChangesRequest, rangeUnsupportedMessage, remoteChangeReader, unknownChanges, unknownChangesRequest } from "../remote-changes.js";
 import CommitHistory from "./CommitHistory.vue";
 import MarkdownPreview from "./MarkdownPreview.vue";
 
@@ -587,10 +587,8 @@ async function compareCommits(first, second, prefer) {
   try {
     const result = await readChanges(session.id, { kind: "range", from: first.hash, to: second.hash });
     if (!dialog.value.open || token !== patchRequest) return;
-    const { base_commit: older, revision: newer } = result;
-    if (result.ok !== false && !(older !== newer && [older, newer].every(hash => compared.value.includes(hash))))
-      throw Error("The computer did not confirm the requested commits.");
     if (result.ok !== false) {
+      const [older, newer] = confirmRange(result, compared.value);
       compared.value = [older, newer];
       basis.value = `Comparing ${older.slice(0, 10)} to ${newer.slice(0, 10)}, oldest first. Click a commit to go back.`;
     }
@@ -741,8 +739,10 @@ async function loadSources(keepSelection) {
   // Reload the older pages that were open, so a selection on them survives Refresh.
   const reloaded = sourceData.get(previous);
   try {
-    while (preferCommit && reloaded?.more && reloaded.commits.length < loaded &&
-        !reloaded.commits.some(commit => commit.hash === preferCommit)) {
+    // Both commits of a comparison must be listed again, not only its anchor.
+    const wanted = [preferCommit, ...(preferCompare ?? [])].filter(Boolean);
+    while (wanted.length && reloaded?.more && reloaded.commits.length < loaded &&
+        !wanted.every(hash => reloaded.commits.some(commit => commit.hash === hash))) {
       await readOlder(previous, reloaded);
       if (!dlg.open || token !== request) return;
     }

@@ -34,7 +34,7 @@
 <OrganizeSheet />
 <FolderControls />
 <DiffSheet />
-<DesktopChanges />
+<DesktopChanges v-if="desktop" />
 <FileSheet />
 </template>
 

@@ -37,10 +37,11 @@ watch(hidden, collapsed => document.documentElement.classList.toggle("mac-sideba
 // before any component re-renders and moves nodes.
 watch([workspaceHeader, hidden, () => layout.wide], () => {
   const focused = document.activeElement;
-  nextTick(() => {
+  // The first tick can run before the render that moves the nodes is queued, so wait for the next flush too.
+  nextTick(() => nextTick(() => {
     if (focused !== document.activeElement && focused.isConnected &&
-        focused.closest(".mac-toolbar-actions, .mac-toolbar-terminal-actions")) focused.focus();
-  });
+        focused.closest(".mac-toolbar-actions, .mac-toolbar-terminal-actions")) focused.focus({ preventScroll: true });
+  }));
 }, { flush: "sync" });
 
 function onToggle() {

@@ -15,7 +15,7 @@ import { installDiffPinch } from "../diff-pinch.js";
 import { normalizeHost } from "../host.js";
 import { readBaseText, readWorktreeText } from "../iphone-markdown.js";
 import { relativeAge } from "../mac-inspector.js";
-import { hasChangesContent, olderChangesRequest, rangeUnsupportedMessage, remoteChangeReader, unknownChanges, unknownChangesRequest } from "../remote-changes.js";
+import { confirmRange, hasChangesContent, olderChangesRequest, rangeUnsupportedMessage, remoteChangeReader, unknownChanges, unknownChangesRequest } from "../remote-changes.js";
 import DiffFile from "./DiffFile.vue";
 import MarkdownPreview from "./MarkdownPreview.vue";
 
@@ -479,13 +479,11 @@ function comparisonOptions(session, result, opening, guarded) {
 
 async function showPatch(result) {
   if (typeof result?.ok !== "boolean") throw Error("The computer returned an invalid patch.");
-  const asked = commit.value?.range ? commit.value.range.map(info => info.hash) : [commit.value?.hash];
-  if (commit.value && result.ok && !asked.includes(result.revision)) throw Error("The computer did not confirm the requested commit.");
-  // The core orders a comparison old to new, whichever order the two commits were picked in.
   if (commit.value?.range && result.ok) {
-    if (!asked.includes(result.base_commit) || result.base_commit === result.revision) throw Error("The computer did not confirm the requested commit.");
-    commit.value = { ...commit.value, hash: result.revision, range: [result.base_commit, result.revision].map(hash => ({ hash })) };
-  }
+    const range = confirmRange(result, commit.value.range.map(info => info.hash));
+    commit.value = { ...commit.value, hash: result.revision, range: range.map(hash => ({ hash })) };
+  } else if (commit.value && result.ok && result.revision !== commit.value.hash)
+    throw Error("The computer did not confirm the requested commit.");
   const place = anchor();
   const oldScroll = dialog.value.scrollTop;
   resetFiles();

@@ -411,7 +411,7 @@ for (const platform of Object.keys(phones)) {
     await button(fileRow(guide)).waitFor();
     assert.deepEqual((await reads()).at(-1), changes({ kind: "range", from: recent[3].hash, to: recent[1].hash }));
     await sheet.getByText(`${recent[1].hash.slice(0, 12)} to ${recent[3].hash.slice(0, 12)}`).waitFor();
-    assert.equal(await sheet.getByText("The computer did not confirm the requested commit.").count(), 0);
+    assert.equal(await sheet.getByText(/did not confirm the requested commit/).count(), 0);
   });
 }
 

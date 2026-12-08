@@ -161,3 +161,46 @@ diff --git a/zeta.md b/zeta.md
   assert.equal((await page.evaluate(() => reads.at(-1))).kind, "range");
   assert.equal(await dialog.locator('.changes-file[title="zeta.md"]').getAttribute("aria-current"), "true");
 });
+
+test("Mac Refresh keeps a comparison whose second commit is on a Load older commits page", async t => {
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  // Hashes that differ in their first characters, since the basis line shows ten of them.
+  const rows = history.map((commit, i) => ({ ...commit, hash: (i + 4096).toString(16).padEnd(40, "0") }));
+  const page = await browser.newPage({ userAgent: "Macintosh", viewport: { width: 1260, height: 800 } });
+  await page.addInitScript(({ fixture, history }) => {
+    window.moomuxDesktop = window.moomuxLocalSocket = window.moomuxSandboxed = true;
+    const index = hash => history.findIndex(commit => commit.hash === hash);
+    window.__TAURI__ = { core: { Channel: class {}, async invoke(method, args) {
+      if (method === "watch") args.snapshots.onmessage(fixture);
+      if (["watch", "attach"].includes(method)) return new Promise(() => {});
+      if (method === "take_pairing_links") return [];
+      if (method !== "local_changes") return {};
+      const { kind, offset = 0 } = args.request;
+      if (kind === "working") return { ok: true, patch: "" };
+      if (kind === "commit") return { ok: true, patch: "", base_commit: history[0].hash, revision: args.request.hash };
+      if (kind === "range") {
+        const [older, newer] = index(args.request.from) > index(args.request.to) ? [args.request.from, args.request.to] : [args.request.to, args.request.from];
+        return { ok: true, patch: "", base_commit: older, revision: newer };
+      }
+      const rows = history.slice(offset, offset + 41);
+      return { commits: rows.slice(0, 40), more: rows.length > 40, basis: "History", head: history[0].hash, unpushed_base: null };
+    } } };
+  }, { fixture: demoBrowserFixture({ desktop: true }), history: rows });
+  await emulateMacMenuKeys(page);
+  await gotoStoredApp(page, { csp: true });
+  page.setDefaultTimeout(5000);
+  await page.locator('#sessions .row[data-session-id="0"]').click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Changes", exact: true });
+  await dialog.getByRole("button", { name: "History", exact: true }).click();
+  await dialog.getByRole("button", { name: "Load older commits" }).click();
+  await dialog.locator(".changes-commit").nth(40).waitFor();
+  await dialog.getByRole("button", { name: /Commit number 2\b/ }).click();
+  await dialog.getByRole("button", { name: /Commit number 45\b/ }).click({ modifiers: ["Meta"] });
+  await dialog.locator("[data-basis]").getByText(`Comparing ${rows[45].hash.slice(0, 10)} to ${rows[2].hash.slice(0, 10)}`).waitFor();
+  await dialog.getByRole("button", { name: "Refresh", exact: true }).click();
+  await dialog.locator("[data-basis]").getByText(`Comparing ${rows[45].hash.slice(0, 10)} to ${rows[2].hash.slice(0, 10)}`).waitFor();
+  assert.equal(await dialog.locator("[data-compared]").count(), 2);
+  assert.equal(await dialog.locator(".changes-commit").count(), 80);
+});

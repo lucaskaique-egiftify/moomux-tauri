@@ -10,7 +10,7 @@ export function installPullRefresh(list, refresh, isRefreshing) {
   const reset = () => {
     start = null;
     ready = false;
-    store.pullHint = { height: 0, text: store.pullHint.text };
+    if (store.pullHint.height) store.pullHint = { height: 0, text: store.pullHint.text };
   };
   list.addEventListener("touchstart", event => {
     reset();

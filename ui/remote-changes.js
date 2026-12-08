@@ -37,6 +37,14 @@ export function remoteChangeReader(call, connection) {
   };
 }
 
+// A two-commit reply orders the pair old to new, whichever order they were asked in.
+export function confirmRange(result, asked) {
+  const { base_commit: older, revision: newer } = result;
+  if (older === newer || ![older, newer].every(hash => asked.includes(hash)))
+    throw Error("The computer did not confirm the requested commits.");
+  return [older, newer];
+}
+
 export function olderChangesRequest(kind, page) {
   const request = { kind, offset: page.commits.length, head: page.head };
   if (page.unpushed_base) request.unpushed_base = page.unpushed_base;

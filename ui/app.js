@@ -49,7 +49,7 @@ import { installOrganization } from "./file-reorder.js";
 import { installProjectDrag, orderedProjectNames, projectGroupsInOrder } from "./mac-project-drag.js";
 import "./mac-inspector.css";
 import { creationDate, lastOpened, webTag } from "./mac-inspector.js";
-import { checkTimings } from "./check-timings.js";
+import { reuseCheckTimings } from "./check-timings.js";
 import { copyFromTerminal, copyText } from "./clipboard.js";
 import { installInspectorCommands, installMacSessionCommands, sessionShortcutAllowed, workspaceMenuOpen } from "./mac-session-commands.js";
 import { installPilotMenu } from "./pilot-row-menu.js";
@@ -185,7 +185,7 @@ const manualDetach = new Set(); // The Detach command only: leaving the session 
 // Delete stops tmux before it replies, so the pane's reconnect fails with "not live".
 // That failure is expected and must not raise an alert that blocks leaving the screen.
 let deletingSession = null;
-let listSignature, listKey, listRevision = 0;
+let listSignature, listKey = {}, listRevision = 0;
 let projectEmoji = Object.create(null);
 
 const iosClient = ios && !desktop;
@@ -782,6 +782,7 @@ function updateDetailStatus(session, view) {
   });
 }
 
+const phoneTimings = reuseCheckTimings();
 function details() {
   refreshManageActions?.();
   const session = (store.snapshot.sessions || []).find(s => s.id === store.selected);
@@ -803,7 +804,7 @@ function details() {
       ["tmux", session.tmux_session && session.tmux_session + (view?.state === "parked" ? "  (not running)" : "")],
       ["Created", creationDate(session.created_at)], ["Last opened", lastOpened(session.last_opened)]].filter(([, value]) => value) : [],
     copyPath: !!session?.worktree_path,
-    timings: phoneClient && session && view?.pr ? checkTimings(view.pr.checks) : null,
+    timings: phoneTimings(phoneClient && session && view?.pr ? view.pr.checks : null),
     hint: session && createHints.get(session.id) || "", canAttach: canAttach(view),
     attach: { hidden: attachHidden, disabled: !!parkedLaunch || store.switching, parked: !!parked },
     phoneGit: { changes, review, busy: phoneClient && phoneRequest?.navigation === phoneNavigation },
@@ -859,13 +860,13 @@ function draw() {
   }
   // An identical snapshot must not re-render the list: a rebuilt row list rewrites layout and scroll offsets, which stops iOS momentum scrolling.
   const lensDisabled = !folderFirstAvailable();
-  const key = JSON.stringify([signature, store.switching, lensDisabled]);
-  if (key === listKey && store.list) {
+  const unchanged = signature === listKey.signature && store.switching === listKey.switching && lensDisabled === listKey.lensDisabled;
+  if (unchanged && store.list) {
     // Menus and batch selection read state beyond the rows (a pending move, say), so they still catch up.
     store.listRendered?.();
     return;
   }
-  listKey = key;
+  listKey = { signature, switching: store.switching, lensDisabled };
   store.list = {
     revision: listRevision,
     groups, emoji: projectEmoji, folderFirst, wrap: phoneListToolbar && groups.length > 0,
