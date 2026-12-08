@@ -277,19 +277,20 @@ html.ios body:not(.selected):has(.phone-list) { background: light-dark(#f2f2f7, 
   /* Paint the band on the header itself. A positioned layer here draws over
      WebKit's scroll indicator, which then vanishes behind every header. */
   /* SessionViews.swift's band: a tab on its group, tertiary on the secondary
-     card, with rounded top corners while its sessions sit under it. */
-  .phone-list-groups > .folder-action-header:has([data-fold-key^='["project",']) {
+     card, with rounded top corners while its sessions sit under it. Folders,
+     inside a project or at the top level, get the same band as projects. */
+  .phone-list-groups .folder-action-header {
     background-color: light-dark(#e5e5ea, #2c2c2e);
     border-radius: 12px 12px 0 0;
   }
   /* Collapsed, nothing sits under it: it closes all four corners and steps in
      2px, so neighbouring projects do not fuse. The negative margin keeps its height. */
-  .phone-list-groups > .folder-action-header:has([data-fold-key^='["project",'][aria-expanded=false]) {
+  .phone-list-groups .folder-action-header:has([aria-expanded=false]) {
     border-block: 2px solid transparent; margin-block: -2px; border-radius: 12px;
     background-clip: padding-box;
   }
   .ios #sessions .phone-list-groups h2 { margin-block: 0; color: inherit }
-  .ios #sessions .phone-list-groups h3 { margin: 0 7px 0 21px }
+  .ios #sessions .phone-list-groups h3 { margin: 0 7px 0 21px; color: inherit; font-weight: 600 }
   .ios #sessions .phone-list-groups .list-disclosure { min-height: 52px }
   .phone-list-groups .list-disclosure[data-count]::after { content: none }
 }
