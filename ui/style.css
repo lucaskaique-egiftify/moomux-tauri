@@ -227,7 +227,7 @@ dialog .buttons { display: flex; gap: 8px; justify-content: flex-end; margin: 8p
 #action-confirmation #hazards { font-weight: 600 }
 #action-confirmation #hazards:empty { display: none }
 :where(#action-confirmation, .mac-batch-confirm) .buttons button { min-height: 32px }
-:where(#action-confirmation, .mac-batch-confirm[data-action="Delete"], .mac-batch-confirm[data-action="Park"]) .buttons button:last-child:enabled {
+:where(#action-confirmation) .buttons button:last-child:enabled {
   color: light-dark(#b62329, #ff8085);
 }
 .wrap { flex-wrap: wrap }

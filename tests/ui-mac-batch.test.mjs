@@ -475,3 +475,19 @@ for (const platform of phones) test(`${platform}: Select mode runs each batch ac
   await row("two").waitFor({state:"hidden"});
   assert.deepEqual(await trace("attach"), []);
 });
+
+for (const platform of phones) test(`${platform}: the File dialog keeps the phone sheet class and geometry`, async t => {
+  const {page, row, bar, action, fileDialog} = await fixture(t, platform);
+  const tap = locator => platform === "Android" ? locator.tap() : locator.click();
+  await tap(row("one"));
+  await tap(bar.getByRole("button", {name:"Actions", exact:true}));
+  await tap(action("Folder"));
+  await fileDialog.waitFor();
+  assert.ok(await fileDialog.evaluate(el => el.classList.contains("phone-batch-confirm") && !el.classList.contains("mac-compact-dialog")));
+  // Only the iPhone styles it as a full-height sheet; Android keeps its plain dialog.
+  if (platform === "iPhone") {
+    const box = await fileDialog.boundingBox();
+    assert.equal(await fileDialog.evaluate(el => getComputedStyle(el).position), "fixed");
+    assert.ok(box.width >= 389 && box.height > page.viewportSize().height - 4);
+  }
+});

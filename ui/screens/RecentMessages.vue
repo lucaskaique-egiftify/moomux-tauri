@@ -1,6 +1,6 @@
 <script setup>
 import DrawerGrabber from "../components/DrawerGrabber.vue";
-import { onBeforeUnmount, ref } from "vue";
+import { nextTick, onBeforeUnmount, ref } from "vue";
 
 const { getPane, terminalContainer } = defineProps({ getPane: { type: Function, required: true }, terminalContainer: Function });
 const dialog = ref(null);
@@ -89,8 +89,9 @@ function show(message, { pending = false } = {}) {
   noticePane = getPane();
   syncPane();
   toast.value = message;
-  noticeID++;
-  noticePane?.showNotice?.(message, noticeID, output.value);
+  const id = ++noticeID, shown = noticePane;
+  // The native pane measures the element, so wait for it to render the new text and move into the terminal.
+  nextTick(() => { if (toast.value && id === noticeID) shown?.showNotice?.(message, id, output.value); });
   if (pending) return;
   history.value.unshift({ time: new Date().toISOString(), message });
   if (history.value.length > limit) history.value.pop();

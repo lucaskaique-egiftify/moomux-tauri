@@ -51,7 +51,7 @@
   <button data-close type="button" :disabled="mutating" @click="close">{{ ui.terminal ? "Done" : "Close" }}</button>
 </dialog>
 <dialog id="action-confirmation" ref="confirmation" class="mac-compact-dialog" aria-labelledby="action-title" aria-describedby="action-status" @cancel="onConfirmCancel"
-  @close="!document.querySelector('dialog[open]') && f.hideSurface(false)">
+  @close="onClose">
   <h2 id="action-title">{{ ask.title }}</h2><p id="action-status" role="status">{{ ask.status }}</p>
   <p class="error" role="alert">{{ ask.error }}</p>
   <div class="buttons"><button id="cancel-action" ref="cancelButton" autofocus :disabled="ask.cancelDisabled" @click="cancel">{{ ask.cancelLabel }}</button></div>

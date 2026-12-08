@@ -175,6 +175,41 @@ html.ios body:not(.selected):has(.phone-list) { background: light-dark(#f2f2f7, 
 .phone-selection-bar #phone-batch-actions button { border: 0; border-radius: 12px; background: transparent; text-align: start }
 .phone-selection-bar button[data-action=Delete] { color: var(--phone-destructive, #d43030) }
 .phone-selection-bar button:disabled { color: GrayText }
+.ios .phone-batch-confirm[open] {
+  position: fixed; inset: env(safe-area-inset-top) 0 auto; margin: 0 auto;
+  width: min(100%, 36rem); max-width: 100%;
+  height: calc(var(--viewport-height, 100dvh) - env(safe-area-inset-top)); max-height: none;
+  display: flex; flex-direction: column; gap: 12px;
+  border: 0; border-radius: 36px 36px 54px 54px;
+  padding: 14px 16px calc(env(safe-area-inset-bottom) + 11px);
+  background: light-dark(white, var(--phone-grouped)); color: CanvasText;
+  font: -apple-system-body;
+}
+.ios .phone-batch-confirm::backdrop { background: var(--sheet-scrim-phone) }
+.ios .phone-batch-confirm h2 { margin: 0; font: -apple-system-headline; line-height: 1.2 }
+.ios .phone-batch-confirm ul {
+  flex: 1 1 auto; min-height: 65px; max-height: none; margin: 0;
+  padding: 35px 16px 16px; overflow-y: auto; list-style: none;
+  background: light-dark(#eff0f4, var(--phone-grouped));
+}
+.ios .phone-batch-confirm li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  column-gap: 8px; min-height: 65px; padding: 12px 16px;
+  border-radius: 24px; background: var(--phone-cell);
+}
+.ios .phone-batch-confirm li + li { margin-top: 2px }
+.ios .phone-batch-confirm p { margin: 0; color: CanvasText; white-space: pre-line; font-size: .95em; line-height: 1.31 }
+.ios .phone-batch-confirm .buttons { margin: -7px 0 0 }
+.ios .phone-batch-confirm .buttons button {
+  position: relative; isolation: isolate; min-width: 44px; min-height: 44px;
+  padding: 0; border: 0; background: none; color: var(--phone-tint); font: inherit;
+}
+.ios .phone-batch-confirm .buttons button:last-child { padding-inline: 12px; color: light-dark(white, #0a1931) }
+.ios .phone-batch-confirm .buttons button:last-child::before {
+  content: ""; position: absolute; z-index: -1; inset: 5px 0;
+  border-radius: 24px; background: var(--phone-tint);
+}
+.ios .phone-batch-confirm .buttons button:disabled { opacity: var(--chrome-disabled-opacity) }
 .phone-selection-bar .selection-count {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
 }
