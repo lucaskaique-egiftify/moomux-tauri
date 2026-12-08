@@ -53,7 +53,7 @@ import { reuseCheckTimings } from "./check-timings.js";
 import { copyFromTerminal, copyText } from "./clipboard.js";
 import { installInspectorCommands, installMacSessionCommands, sessionShortcutAllowed, workspaceMenuOpen } from "./mac-session-commands.js";
 import { installPilotMenu } from "./pilot-row-menu.js";
-import { createRowMenu, markPointerSelects, mountPhoneRowMenu } from "glass-controls";
+import { bindPullRefresh, createRowMenu, installAndroidBack, installStatusBarTap, markPointerSelects, mountPhoneRowMenu } from "glass-controls";
 import { confirmInDialog } from "./pilot-confirmation.js";
 import { showAlert } from "./refusals.js";
 import { installSessionEdit } from "./session-edit.js";
@@ -67,7 +67,6 @@ import { installPhoneWindowSwipe } from "./phone-window-swipe.js";
 import { installPhoneTerminalScroll } from "./phone-terminal-scroll.js";
 import { installPhoneDrawers } from "./phone-drawer.js";
 import { installAndroidSelectSheets } from "./android-select-sheet.js";
-import { installAndroidBack } from "./android-back.js";
 import { installAndroidScanner } from "./android-scanner.js";
 import { installAndroidPairingLinks } from "./android-links.js";
 import { installPhoneSelection } from "./phone-selection.js";
@@ -76,7 +75,6 @@ import { installMacXtermSwipe } from "./mac-xterm-swipe.js";
 import "./mac-toolbar.css";
 import { busy, showSidebar, toggleSidebar } from "./mac-toolbar.js";
 import { installSessionBatch } from "./session-batch.js";
-import { installPullRefresh } from "./phone-pull-refresh.js";
 import { normalizeHost } from "./host.js";
 import { store } from "./store.js";
 import { mountComputers } from "./screens/computers-entry.js";
@@ -546,7 +544,9 @@ if (androidPreview) document.addEventListener("click", event => {
 const canScanQR = iosClient || !!androidScan;
 if (android) installAndroidAppearance();
 applyAppearance();
-if (android) { installAndroidSelectSheets(); installAndroidBack(); }
+// MainActivity asks window.moomuxAndroidBack() before Back reaches the WebView history. The Changes
+// sheet's Back is unwound by the history entry it pushes (see popstate below).
+if (android) { installAndroidSelectSheets(); installAndroidBack("moomuxAndroidBack", { skip: sheet => sheet.id === "diff-sheet" }); }
 // A touch should not leave a focus ring behind (Android draws one on a tapped
 // picker or button); Tab on a hardware keyboard brings the rings back.
 if (ios || android) {
@@ -1833,7 +1833,13 @@ if (phoneListToolbar) {
     state: () => ({online: store.online && !store.switching && !store.snapshot.err, snapshot: store.snapshot, folders: folds.config.folders}),
     call: sessionAction, notice: showNotice, alert: showAlert, hidePane: hidden => store.pane?.hide?.(hidden)
   });
-  installPullRefresh($("sessions"), refreshWorkspace, () => refreshingWorkspace);
+  // Sidebar.vue draws the hint from store.pullHint.
+  bindPullRefresh($("sessions"), {
+    refresh: refreshWorkspace, isRefreshing: () => refreshingWorkspace,
+    onHint: ({ height, ready }) => {
+      store.pullHint = { height, text: height ? (ready ? "Release to refresh" : "Pull to refresh") : store.pullHint.text };
+    },
+  });
   updatePhoneComputerTitle();
 }
 function updatePhoneComputerTitle() {
@@ -2348,11 +2354,7 @@ function installPhoneNotices() {
   return {visible, cancelPending, resolve: () => resolve().catch(console.error)};
 }
 // iOS status-bar tap (phone_navigation.m): scroll the pane under the screen centre to the top.
-window.addEventListener("statusbartap", () => {
-  let node = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
-  while (node && !(node.scrollTop > 0)) node = node.parentElement;
-  node?.scrollTo({ top: 0, behavior: "smooth" });
-});
+installStatusBarTap();
 // A Swift import that wrote settings reloads the page, so start only after it.
 swiftImport.then(changed => { if (!changed) start(); });
 window.addEventListener("pagehide", () => {
