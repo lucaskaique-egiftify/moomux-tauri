@@ -5,11 +5,10 @@ import { parsePairingLink } from "../pairing.js";
 import { store } from "../store.js";
 import { call } from "../mac-core-settings.js";
 import { settingsHooks as hooks } from "../mac-settings.js";
+import { desktop, macDesktop } from "../platform.js";
 
 // The Core rows and Pair phone. `open` is the sheet; `connected` the Watch stream.
 const props = defineProps({ open: Boolean, connected: Boolean });
-const desktop = !!window.moomuxDesktop;
-const macDesktop = desktop && /\bMacintosh\b/.test(navigator.userAgent);
 const host = store.host;
 const local = !!window.moomuxLocalSocket && !host;
 const endpoint = host && URL.parse(`moomux://${host}`);

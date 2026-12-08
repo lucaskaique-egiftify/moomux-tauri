@@ -54,10 +54,17 @@ const toolTitle = computed(() => tools()?.openDiffTool ? `Open this worktree in 
   "A diff tool can only open a local session");
 const firstPrompt = computed(() => session.value ? view.value?.prompt || session.value.prompt || "" : "");
 
+// Reuse the check-times list while the checks are unchanged, so a snapshot does not rebuild it or reset its clocks.
+let timings;
+const timingsFor = checks => {
+  const key = JSON.stringify(checks);
+  if (timings?.key !== key) timings = { key, node: checkTimings(checks) };
+  return timings.node;
+};
 const rows = computed(() => {
   tick.value;
   const s = session.value;
-  if (!s) return [];
+  if (!s) { timings = null; return []; }
   const v = view.value;
   const tmux = (s.tmux_session || "") + (!v || v.state === "parked" ? "  (not running)" : "");
   return [
@@ -70,7 +77,7 @@ const rows = computed(() => {
       ["Ticket", s.ticket], ["PR", s.pr], ["Renderer", tools()?.renderer?.(s.id)],
     ].filter(([, value]) => value),
   ].flatMap(([label, value]) => {
-    const node = label === "Check times" ? checkTimings(value) : null;
+    const node = label === "Check times" ? timingsFor(value) : null;
     if (label === "Check times" && !node) return [];
     return [{ label, value, node, url: tools()?.openTag && (label === "Ticket" || label === "PR") && webTag(value) }];
   });
