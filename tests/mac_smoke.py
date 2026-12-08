@@ -300,8 +300,19 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
         order = ["native", "web", "web", "native"] if "--native-first" in sys.argv else ["web", "native", "native", "web"]
         samples = {"web": [], "native": []}
         for renderer in order:
-            js(f"document.querySelector('#renderer').value='{renderer}'; document.querySelector('.row').click()")
-            wait("one attached benchmark client", lambda: len(tmux(server, "list-clients", capture_output=True).stdout.splitlines()) == 1)
+            # The select is Vue-bound: a bare .value assignment fires no change and switches nothing. After the
+            # previous block's Detach, a single click on the selected row only selects it (the Swift app's rule);
+            # a double-click attaches.
+            js(f"const r=document.querySelector('#renderer'); r.value='{renderer}'; r.dispatchEvent(new Event('change')); "
+               "const row=document.querySelector('.row'); row.click(); "
+               "row.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}))")
+            clients = lambda: tmux(server, "list-clients", "-F", "#{client_pid} #{client_termname} #{client_size}",
+                                   capture_output=True).stdout.splitlines()
+            try:
+                wait("one attached benchmark client", lambda: len(clients()) == 1)
+            except RuntimeError as error:
+                raise RuntimeError(f"{error} ({renderer}): clients {clients()}, renderer "
+                                   f"{js('return document.querySelector(\"#renderer\").value')}") from None
             if renderer == "web":
                 js("document.querySelector('.xterm-helper-textarea').focus()")
             # A newly sized tmux client can initially expose blank cells.

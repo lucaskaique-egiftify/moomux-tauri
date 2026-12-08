@@ -99,7 +99,18 @@ not matter.
   from a window screenshot (`mac_smoke.py --retention --ghostty`) needs Screen Recording, and the paint
   benchmark (`--paint`) needs Screen Recording and Accessibility. Without them the script prints
   `SKIP (needs a human)` and exits 77. Run those from a foreground terminal with the permissions granted
-  (System Settings > Privacy & Security).
+  (System Settings > Privacy & Security). From a Moomux session, macOS checks the permissions against
+  **tmux** (`realpath $(command -v tmux)`), because the session runs in a tmux server the core started;
+  granting the terminal app or Moomux does not reach it. A grant applies only to a tmux server started
+  after it, and restarting the session's server ends every session. Run the two checks in a fresh tmux
+  server that launchd starts instead (keep the socket path short; Unix sockets allow about 100 characters):
+
+  ```sh
+  t=$(realpath "$(command -v tmux)"); s=/tmp/mmx-perm.sock
+  launchctl submit -l local.moomux.permcheck -- "$t" -S "$s" -D
+  "$t" -S "$s" new-session -d -s run "cd $PWD && python3 tests/mac_smoke.py --paint > .build/paint.log 2>&1"
+  launchctl remove local.moomux.permcheck; rm -f "$s"    # when done
+  ```
 - **iPhone** (`tests/iphone_*.py`). Use a throwaway simulator (iOS 27.2 offers only "iPhone Duo", so
   screenshots use `--display=primary`). Build the app with the iOS command in the README, then run
   `tests/iphone_fresh.sh --erase <udid>` once to erase and boot the simulator, then
