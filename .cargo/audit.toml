@@ -6,4 +6,8 @@ ignore = [
     # delete both lines.
     "RUSTSEC-2026-0649",
     "RUSTSEC-2026-0650",
+    # serde_json: map-key `bool` deserialization error messages only. The fix (1.0.156) was
+    # published 2026-12-06 and is held by the 72-hour rule until 2026-12-09. Review by
+    # 2026-12-10 with the bump above, and delete this line.
+    "RUSTSEC-2026-0659",
 ]
