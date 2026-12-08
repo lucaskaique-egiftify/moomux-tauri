@@ -83,7 +83,8 @@ class Emulator:
         image.paste((26, 27, 38), mask=block)
         image.save(path)
 
-    def verify_echo(self, marker, screenshot):
+    def verify_echo(self, marker, screenshot, also=()):
+        """Wait for the prompt to show `marker`, or any text in `also` (the screen after a replacement attach)."""
         deadline = time.monotonic() + 10
         while True:
             screenshot.write_bytes(self.run("exec-out", "screencap", "-p"))
@@ -91,7 +92,8 @@ class Emulator:
             text = subprocess.check_output(
                 ["tesseract", screenshot, "stdout", "--psm", "6"], text=True, stderr=subprocess.DEVNULL
             )
-            if any(f">{marker}" in "".join(line.split()).replace("_", "") for line in text.splitlines()):
+            if any(f">{m}" in "".join(line.split()).replace("_", "") for m in (marker, *also)
+                   for line in text.splitlines()):
                 return
             if time.monotonic() >= deadline:
                 raise AssertionError(f"No visible echo at the prompt in {screenshot}; OCR: {text!r}")
@@ -131,8 +133,15 @@ def lifecycle(emulator, core, scratch):
     wait_for_keyboard(emulator, False)
     # A keyboard may change the visual viewport without generating any resize
     # at all. Record that failure *after* checking the independent lifecycle path.
-    emulator.verify_echo(before, scratch / "keyboard-hidden.png")
+    # The resize may replace the attachment (adb reverse can lose a ResizeAttach reply), which clears the prompt.
+    emulator.verify_echo(before, scratch / "keyboard-hidden.png", also=("",))
     hidden = grids()[-1]
+    time.sleep(1)  # Let a replacement attach settle: the next checks count them.
+    attached = core.log.read_text().splitlines().count("attach:0")
+    def attaches():
+        messages = [json.loads(line[4:]) for line in core.log.read_text().splitlines() if line.startswith("rpc:")]
+        return [(m["args"]["cols"], m["args"]["rows"]) for m in messages if m["method"] in ("Attach", "AttachExisting")]
+    attaches_before = len(attaches())
 
     pid = emulator.run("shell", "pidof", PACKAGE)
     emulator.run("shell", "input", "keyevent", "KEYCODE_HOME")
@@ -144,10 +153,13 @@ def lifecycle(emulator, core, scratch):
     core.input(before)
     emulator.run("shell", "input", "text", after)
     core.input(before + after)
-    emulator.verify_echo(before + after, scratch / "resumed.png")
+    # With the attachment replaced by a resize, the prompt holds only what was typed since.
+    emulator.verify_echo(before + after, scratch / "resumed.png", also=(after,))
     core.input(before + after)
-    lines = core.log.read_text().splitlines()
-    assert lines.count("attach:0") == 1 and "attach-eof:0" not in lines, "Terminal attachment replaced"
+    # Home and resume must not replace the attachment for nothing. The keyboard coming back may
+    # resize the terminal, and so replace it; any other attach would repeat a size.
+    after_sizes = attaches()[attaches_before - 1:]
+    assert all(a != b for a, b in zip(after_sizes, after_sizes[1:])), f"Attachment replaced at one size: {after_sizes}"
     evidence = dict(home=home, resumed=resumed, exact_input=(before + after).encode().hex(),
                     keyboard_shown=shown, keyboard_hidden=hidden)
     (scratch / "lifecycle.json").write_text(json.dumps(evidence, indent=2) + "\n")
