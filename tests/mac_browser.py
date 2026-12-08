@@ -87,7 +87,10 @@ def main():
             wait("the app page", lambda: js("return document.readyState === 'complete'"), timeout=30)
             # Add the remote computer through the chooser's form, as a user would. A reload would
             # leave the WebDriver session waiting on the old page.
-            js(f"document.querySelector('#host').value = {json.dumps(computer)};"
+            wait("computer controls", lambda: js("return !!document.querySelector('#computer')?.onclick"))
+            js("document.querySelector('#mac-notes-sheet[open]')?.close(); const chooser = document.querySelector('#chooser'); if (!chooser.open) document.querySelector('#computer').click()")
+            wait("computer chooser", lambda: js("return document.querySelector('#chooser').open"))
+            js(f"document.querySelector('#host').value = {json.dumps(computer)}; document.querySelector('#host').dispatchEvent(new Event('input'));"
                "document.querySelector('#connection').requestSubmit()")
             wait("the saved computer", lambda: js(
                 f"const row = document.querySelector('#computers [data-host=\"' + CSS.escape({json.dumps(computer)}) + '\"]');"

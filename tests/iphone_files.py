@@ -34,7 +34,7 @@ def exercise(phone, core):
         phone.tap("reconnect.txt")
         phone.wait_for("Back to diff")
         screenshot = SCRATCH / "file.png"
-        simctl("io", phone.udid, "screenshot", str(screenshot))
+        simctl("io", phone.udid, "screenshot", "--display=primary", str(screenshot))
         visible = subprocess.check_output(["tesseract", screenshot, "stdout"],
                                           stderr=subprocess.DEVNULL, text=True)
         # Blank lines may be inserted by OCR between UI regions. Preserve

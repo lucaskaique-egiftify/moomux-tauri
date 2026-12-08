@@ -152,10 +152,10 @@ def exercise(udid, first, second):
     # Both fixtures deliberately advertise session 0.
     # A fresh iPhone opens the chooser automatically; on subsequent runs the
     # last fixture is selected. Wait for the app's webview in either case.
-    _, initial = wait_for("Save computer", "Choose computer")
+    _, initial = wait_for("Tailnet hostname", "Choose computer")
     if initial == "Choose computer":
         tap(initial)
-    snapshot, _ = wait_for("Save computer")
+    snapshot, _ = wait_for("Tailnet hostname")
     if A in controls(snapshot):
         tap(A)
     else:
@@ -163,18 +163,20 @@ def exercise(udid, first, second):
     first.watch(1)
     second.watch(0)
     attach(first, "alpha")
+    # The terminal screen hides the computer button; going back keeps the Attach open.
+    tap("‹ Sessions")
     tap("Choose computer")
     first.expect("Attach still live in picker", lambda lines: "attach-eof:0" not in lines)
     first.watch(1)
-    snapshot, _ = wait_for("Save computer")
+    snapshot, _ = wait_for("Tailnet hostname")
     if B not in controls(snapshot):
         save(B)
         snapshot, _ = wait_for(B)
     names = set(controls(snapshot))
-    if not {A, B, "Save computer"} <= names:
+    if not {A, B, "Tailnet hostname"} <= names:
         raise AssertionError(f"Saved computer picker missing accessibility labels: {names}")
     (SCRATCH / "picker.json").write_text(json.dumps(snapshot, indent=2))
-    subprocess.run(["xcrun", "simctl", "io", udid, "screenshot",
+    subprocess.run(["xcrun", "simctl", "io", udid, "screenshot", "--display=primary",
                     SCRATCH / "picker.png"], check=True)
     tap(B)
     first.expect("Attach EOF", lambda lines: "attach-eof:0" in lines)

@@ -60,6 +60,7 @@ def exercise(binary):
             return b"".join(bytes.fromhex(line[6:]) for line in trace.read_text().splitlines()
                             if line.startswith("input:"))
 
+        js("localStorage.setItem('xtermWebgl', 'false')")  # DOM rows, so the script can read terminal text
         wait("live rows", lambda: js("return document.querySelectorAll('.row').length === 4"))
         js("document.querySelectorAll('.row')[1].click()")
         wait("first stream", lambda: "attach:1" in trace.read_text())
