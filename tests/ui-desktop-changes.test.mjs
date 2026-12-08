@@ -434,6 +434,21 @@ test("desktop review streams file diffs and reveals verified working-tree and co
   assert.deepEqual(await page.evaluate(() => [
     Number(localStorage.getItem("desktopDiffFileListWidth")), Number(localStorage.getItem("desktopDiffHistoryHeight")),
   ]), [newWidth, newHeight]);
+  await fileDivider.press("Shift+ArrowRight");
+  assert.equal(await paneSize(fileDivider), newWidth + 40);
+  await fileDivider.press("Shift+ArrowLeft");
+  assert.equal(await paneSize(fileDivider), newWidth);
+  // A cancelled drag puts the size back and saves nothing.
+  await fileDivider.evaluate(el => {
+    const at = el.getBoundingClientRect(), x = at.x + at.width / 2, y = at.y + at.height / 2;
+    const send = (type, dx) => el.dispatchEvent(new PointerEvent(type, { pointerId: 9, isPrimary: true, button: 0, clientX: x + dx, clientY: y, bubbles: true }));
+    el.setPointerCapture = el.releasePointerCapture = () => {};
+    send("pointerdown", 0);
+    send("pointermove", 50);
+    send("pointercancel", 50);
+  });
+  assert.equal(await paneSize(fileDivider), newWidth);
+  assert.equal(await page.evaluate(() => Number(localStorage.getItem("desktopDiffFileListWidth"))), newWidth);
   if (process.env.DESKTOP_CHANGES_CAPTURE) {
     await historyDivider.hover();
     await page.screenshot({ path: ".build/changes-splitters.png" });

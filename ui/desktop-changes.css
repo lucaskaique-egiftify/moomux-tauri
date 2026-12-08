@@ -107,7 +107,7 @@
   touch-action: none;
   user-select: none;
 }
-.changes-divider:is(:hover, :focus-visible, [data-dragging]) { background: var(--changes-selection) }
+.changes-divider:is(:hover, :focus-visible, .resizing) { background: var(--changes-selection) }
 .changes-files-divider {
   border-inline-start: 1px solid var(--changes-line);
   cursor: col-resize;
