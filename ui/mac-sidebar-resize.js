@@ -19,9 +19,6 @@ export function installSidebarResize(sidebar) {
     direction: () => right() ? -1 : 1,
     valueText: width => `${width} points`,
   });
-  grip.addEventListener("pointerdown", event => {
-    if (event.button === 0 && event.isPrimary) grip.focus();
-  });
   // Keep handled keys away from the app's shortcuts.
   grip.addEventListener("keydown", event => { if (event.defaultPrevented) event.stopPropagation(); });
   function update() {

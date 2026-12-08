@@ -29,9 +29,6 @@ export function installChangesResize(body, afterResize) {
         else save(value);
       },
     });
-    grip.addEventListener("pointerdown", event => {
-      if (event.button === 0 && event.isPrimary) grip.focus({ preventScroll: true });
-    });
     const observer = new ResizeObserver(() => { if (grip.getClientRects().length) sync(); });
     observer.observe(body);
     observer.observe(pane);
