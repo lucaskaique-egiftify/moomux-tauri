@@ -2,6 +2,10 @@ export function unknownChanges(error) {
   return (error?.message ?? error) === 'unknown method "Changes"';
 }
 
+// A core older than the two-commit request answers the unknown kind with "Unknown changes request."
+export const rangeUnsupportedMessage = "The Moomux core on this computer can’t compare two commits yet. Update it there to use Compare commits.";
+export const unknownChangesRequest = error => /unknown changes request/i.test(error?.message ?? error);
+
 export function hasChangesContent(kind, data) {
   if (kind === "working")
     return data?.ok !== false && Boolean(data?.patch || data?.hunkwork_files?.length || data?.truncated);

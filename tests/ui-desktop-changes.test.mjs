@@ -572,6 +572,8 @@ async function installRemoteChangesCore(page, { platform = "mac", legacy = false
         case "commit": return { ok: true, patch: request.hash === base ? notesPatch : transportPatch,
           truncated: false, base_commit: base, revision: request.hash, message: "Bound the delay between retries." };
         case "context": return context;
+        // A core older than the two-commit request refuses the unknown kind this way.
+        case "range": throw "Unknown changes request.";
         default: throw Error("Unexpected Changes request.");
       }
     } } };
@@ -638,6 +640,27 @@ test("remote Changes shows raw patches, paged history and context from the sessi
       assert.equal(await page.evaluate(() => remoteCore.reads.every(call => call.method === "Changes")), true);
     });
   }
+});
+
+test("remote Changes explains a core without two-commit compare and stops offering it", async t => {
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ userAgent: "Macintosh", viewport: { width: 1260, height: 800 } });
+  await installRemoteChangesCore(page);
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Changes", exact: true });
+  await dialog.getByRole("button", { name: "History", exact: true }).click();
+  const rows = dialog.locator(".changes-commit");
+  await rows.nth(0).click();
+  await rows.nth(1).click({ modifiers: ["Meta"] });
+  const note = "The Moomux core on this computer can’t compare two commits yet. Update it there to use Compare commits.";
+  await dialog.getByText(note).first().waitFor();
+  assert.equal(await dialog.getByText("Unknown changes request.").count(), 0);
+  assert.equal(await dialog.locator("[data-compared]").count(), 0);
+  // The gesture is gone: another modified click reads the commit, not a range.
+  await rows.nth(2).click({ modifiers: ["Meta"] });
+  await dialog.getByText("Bound the delay between retries.").waitFor();
+  assert.equal((await page.evaluate(() => remoteCore.reads.at(-1))).args.request.kind, "commit");
 });
 
 test("remote Changes attributes ordinary Git errors and handles an unborn repository", async t => {

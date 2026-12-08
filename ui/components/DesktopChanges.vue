@@ -15,7 +15,7 @@ import { installDesktopDiffStream } from "../desktop-diff-stream.js";
 import { loadBookmarks } from "../diff-bookmarks.js";
 import { readBaseText, readWorktreeText } from "../iphone-markdown.js";
 import { registerDialogCommands } from "../mac-session-commands.js";
-import { hasChangesContent, olderChangesRequest, remoteChangeReader, unknownChanges } from "../remote-changes.js";
+import { hasChangesContent, olderChangesRequest, rangeUnsupportedMessage, remoteChangeReader, unknownChanges, unknownChangesRequest } from "../remote-changes.js";
 import CommitHistory from "./CommitHistory.vue";
 import MarkdownPreview from "./MarkdownPreview.vue";
 
@@ -51,7 +51,7 @@ const commitRows = shallowRef([]);
 const showGraph = ref(false);
 const commitsShown = ref(false);
 const selectedCommit = shallowRef(null);
-const compared = shallowRef([]);   // the two commits being compared, old then new
+const compared = shallowRef([]);   // the two commits being compared
 const commitMessage = ref("");
 const moreHidden = ref(true);
 const moreDisabled = ref(false);
@@ -86,6 +86,7 @@ const collapseOverrides = new WeakSet();
 let session, readLocal, readChanges, activeChange, highlightsSyntax = true, readContext, lastResult;
 let request = 0, patchRequest = 0, commits, unavailableSources = "", settleCommit, viewer, reader;
 let sourceData = new Map();
+let rangeUnsupported = false;   // the connected core rejected a two-commit request
 let anchorCommit = null;   // the commit a ⌘- or ⇧-click compares against
 
 const keys = Object.fromEntries([
@@ -565,31 +566,46 @@ async function selectCommit(commit, prefer) {
   }
 }
 
-// ⌘- or ⇧-click a second commit to see what changed between the two. The list runs
-// newest first, so the later row is the older commit.
+// ⌘- or ⇧-click a second commit to see what changed between the two. The two hashes go
+// unordered: the core decides which is older, and the labels come from its reply.
 function chooseCommit(commit, event) {
-  if (!(event?.metaKey || event?.ctrlKey || event?.shiftKey) || !anchorCommit || commit.hash === anchorCommit.hash) {
+  if (rangeUnsupported || !(event?.metaKey || event?.ctrlKey || event?.shiftKey) || !anchorCommit || commit.hash === anchorCommit.hash) {
     return selectCommit(commit);
   }
-  const rows = commitRows.value;
-  const [older, newer] = rows.indexOf(commit) > rows.indexOf(anchorCommit) ? [commit, anchorCommit] : [anchorCommit, commit];
-  return compareCommits(older, newer);
+  return compareCommits(anchorCommit, commit);
 }
 
-async function compareCommits(older, newer) {
+async function compareCommits(first, second) {
   selectedCommit.value = null;
-  compared.value = [older.hash, newer.hash];
+  compared.value = [first.hash, second.hash];
   commitMessage.value = "";
   files.value = [];
   setStatus(unavailableSources);
-  basis.value = `Comparing ${older.hash.slice(0, 10)} to ${newer.hash.slice(0, 10)}, oldest first. Click a commit to go back.`;
+  basis.value = "Comparing two commits. Click a commit to go back.";
   showFiles(undefined, "Loading comparison…");
   const token = ++patchRequest;
   try {
-    const result = await readChanges(session.id, { kind: "range", from: older.hash, to: newer.hash });
-    if (dialog.value.open && token === patchRequest) showResult(result);
+    const result = await readChanges(session.id, { kind: "range", from: first.hash, to: second.hash });
+    if (!dialog.value.open || token !== patchRequest) return;
+    const { base_commit: older, revision: newer } = result;
+    if (result.ok !== false && !(older !== newer && [older, newer].every(hash => compared.value.includes(hash))))
+      throw Error("The computer did not confirm the requested commits.");
+    if (result.ok !== false) {
+      compared.value = [older, newer];
+      basis.value = `Comparing ${older.slice(0, 10)} to ${newer.slice(0, 10)}, oldest first. Click a commit to go back.`;
+    }
+    showResult(result);
   } catch (error) {
-    if (dialog.value.open && token === patchRequest) showFiles(undefined, String(error));
+    if (!dialog.value.open || token !== patchRequest) return;
+    if (!readLocal && unknownChangesRequest(error)) {
+      // A core older than the two-commit request: stop offering the gesture.
+      rangeUnsupported = true;
+      unavailableSources = [unavailableSources, rangeUnsupportedMessage].filter(Boolean).join(" ");
+      compared.value = [];
+      basis.value = sourceData.get(source.value)?.basis ?? "";
+      setStatus(unavailableSources);
+      showFiles(undefined, rangeUnsupportedMessage);
+    } else showFiles(undefined, String(error));
   }
 }
 
@@ -632,7 +648,7 @@ async function loadMore(event) {
   }
 }
 
-function showSource(next, { preferFile, preferCommit, empty } = {}) {
+function showSource(next, { preferFile, preferCommit, preferCompare, empty } = {}) {
   request++;
   patchRequest++;
   source.value = next;
@@ -655,7 +671,12 @@ function showSource(next, { preferFile, preferCommit, empty } = {}) {
     addCommits(commits);
     moreHidden.value = !result.more;
     const previous = commits.find(item => item.hash === preferCommit);
-    selectCommit(previous || commits[0], preferFile);
+    const pair = preferCompare?.map(hash => commits.find(item => item.hash === hash));
+    // Refresh keeps a comparison when both of its commits are still listed.
+    if (previous && pair?.every(Boolean)) {
+      anchorCommit = previous;
+      compareCommits(...pair);
+    } else selectCommit(previous || commits[0], preferFile);
     positionHistory(previous?.hash);
   } else {
     basis.value = next === "comparison"
@@ -670,9 +691,10 @@ async function loadSources(keepSelection) {
   const preferFile = keepSelection ? selectedFile.value?.path : undefined;
   const preferCommit = keepSelection ? (selectedCommit.value ?? anchorCommit)?.hash : undefined;
   const loaded = commits?.length ?? 0;
+  const preferCompare = keepSelection && compared.value.length ? [...compared.value] : undefined;
   const dlg = dialog.value;
   refreshDisabled.value = true;
-  unavailableSources = "";
+  unavailableSources = rangeUnsupported ? rangeUnsupportedMessage : "";
   showSource(null, { empty: "Loading changes…" });
   let token = request;
   const generation = connection();
@@ -736,7 +758,7 @@ async function loadSources(keepSelection) {
   } else {
     if (!keepSelection || previous !== next) filter.value = "";
     const empty = failures.length ? "No changes available to show." : "No working-tree edits or commits.";
-    showSource(next, previous === next ? { preferFile, preferCommit, empty } : { empty });
+    showSource(next, previous === next ? { preferFile, preferCommit, preferCompare, empty } : { empty });
   }
   refreshDisabled.value = false;
 }
@@ -759,6 +781,7 @@ function open(target) {
   if (document.querySelector("dialog[open]")) return;
   const { readLocal: local, computer } = f.desktopChanges;
   readLocal = local;
+  rangeUnsupported = false;
   readChanges = readLocal || (reader ??= remoteChangeReader(f.call, connection));
   session = target;
   foldedDirectories.clear();

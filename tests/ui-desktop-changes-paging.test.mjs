@@ -60,6 +60,16 @@ test("Load older commits scrolls the new rows into view, page after page", async
   assert.equal(await dialog.locator(".changes-commit").count(), 100);
 });
 
+// After a merge the list (--topo-order) and the dates disagree. Rows: 0 merge, 1 side branch tip
+// (Jan 3), 2 its parent, 3 main-line commit (Jan 5), 4 their fork point. Rows 1 and 3 are unrelated,
+// so the core orders them by date and row 1 is the older although it is listed first.
+const day = n => String(Date.UTC(2026, 0, n) / 1000);
+const merged = history.map(commit => ({ ...commit }));
+Object.assign(merged[0], { parents: [merged[1].hash, merged[3].hash] });
+Object.assign(merged[1], { parents: [merged[2].hash], timestamp: day(3) });
+Object.assign(merged[2], { parents: [merged[4].hash], timestamp: day(2) });
+Object.assign(merged[3], { parents: [merged[4].hash], timestamp: day(5) });
+
 test("Mac History compares two commits with ⌘- or ⇧-click, oldest first, and a plain click leaves", async t => {
   const browser = await launchBrowser();
   t.after(() => browser.close());
@@ -67,6 +77,19 @@ test("Mac History compares two commits with ⌘- or ⇧-click, oldest first, and
   await page.addInitScript(({ fixture, history, patch }) => {
     window.moomuxDesktop = window.moomuxLocalSocket = window.moomuxSandboxed = true;
     window.reads = [];
+    // Order the pair the way the core does: ancestry first, then committer date. Never echo the request.
+    const byHash = new Map(history.map(commit => [commit.hash, commit]));
+    const descends = (old, next) => {
+      const todo = [next];
+      while (todo.length) {
+        const hash = todo.pop();
+        if (hash === old) return true;
+        todo.push(...(byHash.get(hash)?.parents ?? []));
+      }
+      return false;
+    };
+    const ordered = (a, b) => descends(a, b) ? [a, b] : descends(b, a) ? [b, a] :
+      Number(byHash.get(b).timestamp) < Number(byHash.get(a).timestamp) ? [b, a] : [a, b];
     window.__TAURI__ = { core: { Channel: class {}, async invoke(method, args) {
       if (method === "watch") args.snapshots.onmessage(fixture);
       if (["watch", "attach"].includes(method)) return new Promise(() => {});
@@ -76,10 +99,13 @@ test("Mac History compares two commits with ⌘- or ⇧-click, oldest first, and
       reads.push(request);
       if (request.kind === "working") return { ok: true, patch: "" };
       if (request.kind === "commit") return { ok: true, patch: "", base_commit: history[0].hash, revision: request.hash };
-      if (request.kind === "range") return { ok: true, patch, base_commit: request.from, revision: request.to };
+      if (request.kind === "range") {
+        const [base_commit, revision] = ordered(request.from, request.to);
+        return { ok: true, patch, base_commit, revision };
+      }
       return { commits: history.slice(0, 10), more: false, basis: "History", head: history[0].hash, unpushed_base: null };
     } } };
-  }, { fixture: demoBrowserFixture({ desktop: true }), history, patch: `diff --git a/notes.md b/notes.md
+  }, { fixture: demoBrowserFixture({ desktop: true }), history: merged, patch: `diff --git a/notes.md b/notes.md
 --- a/notes.md
 +++ b/notes.md
 @@ -1 +1 @@
@@ -97,7 +123,7 @@ test("Mac History compares two commits with ⌘- or ⇧-click, oldest first, and
   await row(2).click();
   await row(6).click({ modifiers: ["Meta"] });
   await dialog.locator(".changes-file", { hasText: "notes.md" }).waitFor();
-  assert.deepEqual(await page.evaluate(() => reads.at(-1)), { kind: "range", from: history[6].hash, to: history[2].hash });
+  assert.deepEqual(await page.evaluate(() => reads.at(-1)), { kind: "range", from: history[2].hash, to: history[6].hash });
   await dialog.getByText("after the range").waitFor();
   await dialog.locator("[data-basis]").getByText(`Comparing ${history[6].hash.slice(0, 10)} to ${history[2].hash.slice(0, 10)}`).waitFor();
   assert.equal(await dialog.locator("[data-compared]").count(), 2);
@@ -113,4 +139,16 @@ test("Mac History compares two commits with ⌘- or ⇧-click, oldest first, and
   await row(3).click();
   assert.deepEqual(await page.evaluate(() => reads.at(-1)), { kind: "commit", hash: history[3].hash });
   assert.equal(await dialog.locator("[data-compared]").count(), 0);
+  // Rows 1 and 3 are listed newest first but row 1 is the older by date: the label follows the core's reply.
+  await row(1).click();
+  await row(3).click({ modifiers: ["Meta"] });
+  await dialog.locator("[data-basis]").getByText(`Comparing ${history[1].hash.slice(0, 10)} to ${history[3].hash.slice(0, 10)}, oldest first`).waitFor();
+  assert.deepEqual(await page.evaluate(() => reads.at(-1)), { kind: "range", from: history[1].hash, to: history[3].hash });
+  assert.equal(await dialog.locator("[data-compared]").count(), 2);
+  // Refresh keeps the comparison while both commits are still listed.
+  await dialog.getByRole("button", { name: "Refresh", exact: true }).click();
+  await dialog.locator("[data-basis]").getByText(`Comparing ${history[1].hash.slice(0, 10)} to ${history[3].hash.slice(0, 10)}, oldest first`).waitFor();
+  await dialog.getByText("after the range").waitFor();
+  assert.equal(await dialog.locator("[data-compared]").count(), 2);
+  assert.equal((await page.evaluate(() => reads.at(-1))).kind, "range");
 });

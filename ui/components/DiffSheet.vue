@@ -15,7 +15,7 @@ import { installDiffPinch } from "../diff-pinch.js";
 import { normalizeHost } from "../host.js";
 import { readBaseText, readWorktreeText } from "../iphone-markdown.js";
 import { relativeAge } from "../mac-inspector.js";
-import { hasChangesContent, olderChangesRequest, remoteChangeReader, unknownChanges } from "../remote-changes.js";
+import { hasChangesContent, olderChangesRequest, rangeUnsupportedMessage, remoteChangeReader, unknownChanges, unknownChangesRequest } from "../remote-changes.js";
 import DiffFile from "./DiffFile.vue";
 import MarkdownPreview from "./MarkdownPreview.vue";
 
@@ -85,7 +85,7 @@ const findQuery = ref("");
 const findStatus = ref("");
 const canStep = ref(false);
 const findAvailable = ref(false);
-let request = 0, pending = false, finishingSources = false, preferred, listPosition, restoreFocus, legacyComparison;
+let request = 0, opened = 0, pending = false, finishingSources = false, preferred, listPosition, restoreFocus, legacyComparison;
 let listTop = 0, origin, landingTop, activity = 0, anchorPath, findInvoker = "open", hadMatch = false, paintedQuery;
 let inlineToken = 0, reader;
 const search = createDiffSearch();
@@ -473,13 +473,19 @@ function comparisonOptions(session, result, opening, guarded) {
         current: guarded(file),
       };
     },
-    empty: revision ? "No changed files in this commit." : "No working-tree edits.",
+    empty: revision ? (commit.value?.range ? "No changed files between these commits." : "No changed files in this commit.") : "No working-tree edits.",
   };
 }
 
 async function showPatch(result) {
   if (typeof result?.ok !== "boolean") throw Error("The computer returned an invalid patch.");
-  if (commit.value && result.ok && result.revision !== commit.value.hash) throw Error("The computer did not confirm the requested commit.");
+  const asked = commit.value?.range ? commit.value.range.map(info => info.hash) : [commit.value?.hash];
+  if (commit.value && result.ok && !asked.includes(result.revision)) throw Error("The computer did not confirm the requested commit.");
+  // The core orders a comparison old to new, whichever order the two commits were picked in.
+  if (commit.value?.range && result.ok) {
+    if (!asked.includes(result.base_commit) || result.base_commit === result.revision) throw Error("The computer did not confirm the requested commit.");
+    commit.value = { ...commit.value, hash: result.revision, range: [result.base_commit, result.revision].map(hash => ({ hash })) };
+  }
   const place = anchor();
   const oldScroll = dialog.value.scrollTop;
   resetFiles();
@@ -521,6 +527,7 @@ async function showPatch(result) {
 function showCommits(data) {
   if (!Array.isArray(data?.commits)) throw Error("The computer returned an invalid commit list.");
   commitRows.value = [...data.commits];
+  if (picked.value && !data.commits.some(row => row.hash === picked.value.hash)) picked.value = null;
   basis.value = data.basis;
   olderHidden.value = !data.more;
   update(null, { view: "list" });
@@ -555,6 +562,18 @@ function loadComparison() {
   });
 }
 
+// Put the read results in sourceData; return the sources that failed, worded for the status line.
+function fillSources(results) {
+  sourceData.clear();
+  const failures = [];
+  for (const [index, kind] of kinds.entries()) {
+    const result = results[index];
+    if (result.status === "rejected") failures.push(`${sourceLabels[kind]}: ${errorMessage(result.reason)}`);
+    else if (hasChangesContent(kind, result.value)) sourceData.set(kind, result.value);
+  }
+  return failures;
+}
+
 function loadSources(wanted) {
   if (legacy.value) {
     legacyComparison = true;
@@ -565,7 +584,8 @@ function loadSources(wanted) {
   const id = target.value.id;
   // Check the preferred source first so it doubles as the protocol probe.
   const read = kind => readChanges(id, isCommitList(kind) ? { kind, offset: 0 } : { kind });
-  run(current => {
+  const opening = ++opened;
+  run(async current => {
     const first = read(wanted).then(async data => {
       if (current() && hasChangesContent(wanted, data)) {
         sourceData.set(wanted, data);
@@ -574,21 +594,19 @@ function loadSources(wanted) {
       }
       return data;
     });
-    return Promise.allSettled(kinds.map(kind => kind === wanted ? first : read(kind)));
+    const results = await Promise.allSettled(kinds.map(kind => kind === wanted ? first : read(kind)));
+    // Compare branch chosen meanwhile cancels the request but not the reads: keep their data for the source buttons.
+    if (opening === opened && dialog.value.open && connection() === generation.value && !current()) fillSources(results);
+    return results;
   }, async results => {
-    sourceData.clear();
     if (results.every(result => result.status === "rejected" && unknownChanges(result.reason))) {
+      sourceData.clear();
       legacyConnection.value = generation.value;
       legacyComparison = true;
       loadComparison();
       return;
     }
-    const failures = [];
-    for (const [index, kind] of kinds.entries()) {
-      const result = results[index];
-      if (result.status === "rejected") failures.push(`${sourceLabels[kind]}: ${errorMessage(result.reason)}`);
-      else if (hasChangesContent(kind, result.value)) sourceData.set(kind, result.value);
-    }
+    const failures = fillSources(results);
     if (!finishingSources) await chooseSource(sourceData.keys().next().value);
     if (failures.length) setStatus(failures.join(" · "), { error: !finishingSources });
     else if (!sourceData.size) {
@@ -603,16 +621,15 @@ function stopComparing() {
   picked.value = null;
 }
 
-// Commits list newest first, so the later row is the older commit.
+// The two hashes go unordered: the core decides which is older.
 function tapCommit(info) {
   if (!comparing.value) return chooseCommit(info);
   if (!picked.value) picked.value = info;
   else if (picked.value.hash === info.hash) picked.value = null;
   else {
-    const rows = commitRows.value;
-    const range = rows.indexOf(info) > rows.indexOf(picked.value) ? [info, picked.value] : [picked.value, info];
+    const range = [picked.value, info];
     picked.value = null;
-    chooseCommit({ hash: range[1].hash, subject: "Changes between two commits", range });
+    chooseCommit({ hash: info.hash, subject: "Changes between two commits", range });
   }
 }
 
@@ -633,11 +650,10 @@ function loadCommit() {
   const range = commit.value.range;
   run(() => readChanges(target.value.id, range ? { kind: "range", from: range[0].hash, to: range[1].hash } :
     { kind: "commit", hash: commit.value.hash }).catch(error => {
-    // A core older than the two-commit request answers with its generic refusal.
-    if (range && /unknown changes request/i.test(error?.message ?? error)) {
+    if (range && unknownChangesRequest(error)) {
       rangeUnsupported.value = true;
       comparing.value = false;
-      throw Error("The Moomux core on this computer can’t compare two commits yet. Update it there to use Compare commits.");
+      throw Error(rangeUnsupportedMessage);
     }
     throw error;
   }), data => {
@@ -733,6 +749,7 @@ function open(session, snapshot, focus) {
   stopComparing();
   legacyComparison = false;
   generation.value = connection();
+  opened++;
   sourceData.clear();
   resetFiles();
   selected.value = null;
