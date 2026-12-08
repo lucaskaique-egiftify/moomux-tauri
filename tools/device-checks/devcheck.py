@@ -144,11 +144,26 @@ class Page:
 
     def connect(self, computer):
         """Adds the computer through the chooser's form, as a user would, and opens it."""
-        self.js(f"document.querySelector('#host').value = {json.dumps(computer)};"
+        # As a user would: close a first-launch sheet (What's New), open the chooser, then fill in its form.
+        # The app only takes an address while the chooser is open.
+        self.js("for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();"
+                "if (!document.querySelector('#chooser').open) document.querySelector('#computer').click();")
+        wait("the computer chooser", lambda: self.js("return document.querySelector('#chooser').open"))
+        # The field is bound with v-model, which reads the value on `input`, as typing sends it.
+        self.js(f"const host = document.querySelector('#host'); host.value = {json.dumps(computer)};"
+                "host.dispatchEvent(new Event('input', { bubbles: true }));"
                 "document.querySelector('#connection').requestSubmit()")
-        wait("the saved computer", lambda: self.js(
-            f"const row = document.querySelector('#computers [data-host=\"' + CSS.escape({json.dumps(computer)}) + '\"]');"
-            "row?.click(); return !!row"))
+        try:
+            wait("the saved computer", lambda: self.js(
+                f"const row = document.querySelector('#computers [data-host=\"' + CSS.escape({json.dumps(computer)}) + '\"]');"
+                "row?.click(); return !!row"))
+        except AssertionError:
+            print("connect state:", self.js(
+                "return JSON.stringify({ chooser: document.querySelector('#chooser')?.open,"
+                " dialogs: [...document.querySelectorAll('dialog[open]')].map(d => d.id),"
+                " host: document.querySelector('#host')?.value, saved: localStorage.getItem('computers'),"
+                " rows: [...document.querySelectorAll('#computers [data-host]')].map(r => r.dataset.host) })"), flush=True)
+            raise
         self.sessions_shown()
 
     def sessions_shown(self):
