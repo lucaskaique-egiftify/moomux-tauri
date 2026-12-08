@@ -1,4 +1,5 @@
 import { createRowMenu } from "glass-controls";
+import { holdAndroidBack } from "./android-back-hold.js";
 
 export function installPilotMenu(list, sessionFor, itemsFor, notice, setOcclusions,
   { phone = false, menu = createRowMenu() } = {}) {
@@ -77,7 +78,7 @@ export function installPilotMenu(list, sessionFor, itemsFor, notice, setOcclusio
     controlFor(row)?.setAttribute("aria-expanded", "true");
     const closeWatcher = phone && !back && typeof CloseWatcher === "function" ? new CloseWatcher() : null;
     closeWatcher?.addEventListener("close", () => menu.close(true));
-    back?.postMessage("open");
+    const release = back && holdAndroidBack();
     if (dismiss) document.body.append(dismiss);
     menu.open({
       label: `Actions for ${session.name}`, items: groups(items, refresh), onBounds: setOcclusions, keyboard,
@@ -89,7 +90,7 @@ export function installPilotMenu(list, sessionFor, itemsFor, notice, setOcclusio
         return new DOMRect(phone ? right : bounds.left + dx, bounds.top + dy, 0, 0);
       },
       onClose(restore) {
-        back?.postMessage("close");
+        release?.();
         closeWatcher?.destroy();
         if (dismiss) dismiss.remove();
         active = null;

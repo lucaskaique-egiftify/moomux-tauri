@@ -55,6 +55,7 @@ import { installInspectorCommands, installMacSessionCommands, sessionShortcutAll
 import { installPilotMenu } from "./pilot-row-menu.js";
 import { createRowMenu, mountPhoneRowMenu } from "glass-controls";
 import { confirmInDialog } from "./pilot-confirmation.js";
+import { holdAndroidBack } from "./android-back-hold.js";
 import { installBaseBranchBlame, showAlert } from "./refusals.js";
 import { installSessionEdit } from "./session-edit.js";
 import { activateMacTerminalLink, installMacTerminalLinks, macTerminalFileReader } from "./mac-terminal-links.js";
@@ -1857,7 +1858,6 @@ function removeComputer(target) {
   localStorage.removeItem(`computer-name:${target}`);
   localStorage.removeItem(`computer-nickname:${target}`);
   syncPhoneRefreshHosts();
-  if (iosClient) invoke("sweep_phone_browsers", { host: target, sessions: [] }).catch(error => showNotice(String(error)));
   syncComputersView();
 }
 async function switchComputer(target, forgotten, fromNotice = false) {
@@ -1982,7 +1982,7 @@ if (phoneListToolbar) {
   const trigger = $("computer");
   const menu = $("phone-computer-menu");
   const back = window.moomuxAndroidRowMenuBack;
-  let unmount;
+  let unmount, release;
   menu.addEventListener("beforetoggle", event => {
     if (event.newState === "open") {
       if (store.switching) event.preventDefault();
@@ -1990,7 +1990,8 @@ if (phoneListToolbar) {
       return;
     }
     if (!unmount) return;
-    back?.postMessage("close");
+    release?.();
+    release = undefined;
     unmount();
     unmount = undefined;
   });
@@ -2022,7 +2023,7 @@ if (phoneListToolbar) {
     unmount = mountPhoneRowMenu(menu, {
       label: "Choose computer", items, onReady() {}, onClose: dismissComputerMenu,
     });
-    back?.postMessage("open");
+    release = holdAndroidBack();
   });
   if (back) {
     window.addEventListener("moomux-android-row-menu-back", dismissComputerMenu);

@@ -171,7 +171,7 @@ for (const [platform, userAgent] of phoneUserAgents) {
     assert.equal(await button(updated).evaluate(el => el === document.activeElement), true);
     assert.equal(calls.length, before, "forgetting an inactive computer must not reconnect");
     // Its in-app browser data goes too: no session of a forgotten computer is live.
-    assert.deepEqual(await page.evaluate(() => sweeps.at(-1)), { host: `${host}:8765`, sessions: [] });
+    assert.deepEqual(await page.evaluate(h => sweeps.filter(s => s.host === h), `${host}:8765`), [{ host: `${host}:8765`, sessions: [] }]);
     await forget(updated);
     await page.getByText("Choose a computer to connect.", { exact: true }).waitFor();
     await chooser.waitFor();

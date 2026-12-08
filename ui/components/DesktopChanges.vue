@@ -575,7 +575,7 @@ function chooseCommit(commit, event) {
   return compareCommits(anchorCommit, commit);
 }
 
-async function compareCommits(first, second) {
+async function compareCommits(first, second, prefer) {
   selectedCommit.value = null;
   compared.value = [first.hash, second.hash];
   commitMessage.value = "";
@@ -594,7 +594,7 @@ async function compareCommits(first, second) {
       compared.value = [older, newer];
       basis.value = `Comparing ${older.slice(0, 10)} to ${newer.slice(0, 10)}, oldest first. Click a commit to go back.`;
     }
-    showResult(result);
+    showResult(result, prefer);
   } catch (error) {
     if (!dialog.value.open || token !== patchRequest) return;
     if (!readLocal && unknownChangesRequest(error)) {
@@ -675,7 +675,7 @@ function showSource(next, { preferFile, preferCommit, preferCompare, empty } = {
     // Refresh keeps a comparison when both of its commits are still listed.
     if (previous && pair?.every(Boolean)) {
       anchorCommit = previous;
-      compareCommits(...pair);
+      compareCommits(...pair, preferFile);
     } else selectCommit(previous || commits[0], preferFile);
     positionHistory(previous?.hash);
   } else {

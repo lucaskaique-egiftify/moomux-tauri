@@ -111,6 +111,12 @@ test("Mac History compares two commits with ⌘- or ⇧-click, oldest first, and
 @@ -1 +1 @@
 -before the range
 +after the range
+diff --git a/zeta.md b/zeta.md
+--- a/zeta.md
++++ b/zeta.md
+@@ -1 +1 @@
+-before zeta
++after zeta
 ` });
   await emulateMacMenuKeys(page);
   await gotoStoredApp(page, { csp: true });
@@ -145,10 +151,13 @@ test("Mac History compares two commits with ⌘- or ⇧-click, oldest first, and
   await dialog.locator("[data-basis]").getByText(`Comparing ${history[1].hash.slice(0, 10)} to ${history[3].hash.slice(0, 10)}, oldest first`).waitFor();
   assert.deepEqual(await page.evaluate(() => reads.at(-1)), { kind: "range", from: history[1].hash, to: history[3].hash });
   assert.equal(await dialog.locator("[data-compared]").count(), 2);
-  // Refresh keeps the comparison while both commits are still listed.
+  // Refresh keeps the comparison and the selected file while both commits are still listed.
+  await dialog.locator(".changes-file", { hasText: "zeta.md" }).click();
+  await dialog.locator('.changes-file[title="zeta.md"][aria-current="true"]').waitFor();
   await dialog.getByRole("button", { name: "Refresh", exact: true }).click();
   await dialog.locator("[data-basis]").getByText(`Comparing ${history[1].hash.slice(0, 10)} to ${history[3].hash.slice(0, 10)}, oldest first`).waitFor();
   await dialog.getByText("after the range").waitFor();
   assert.equal(await dialog.locator("[data-compared]").count(), 2);
   assert.equal((await page.evaluate(() => reads.at(-1))).kind, "range");
+  assert.equal(await dialog.locator('.changes-file[title="zeta.md"]').getAttribute("aria-current"), "true");
 });
