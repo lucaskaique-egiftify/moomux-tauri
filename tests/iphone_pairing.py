@@ -91,7 +91,7 @@ def scanner_unavailable(udid, phone, original, original_address, fresh, address)
     shot = QR_SCRATCH / "unavailable.png"
     deadline = time.monotonic() + 15
     while True:
-        simctl("io", udid, "screenshot", str(shot))
+        simctl("io", udid, "screenshot", "--display=primary", str(shot))
         text = subprocess.check_output(["tesseract", shot, "stdout"],
                                        stderr=subprocess.DEVNULL, text=True)
         visible = " ".join(text.lower().split())
@@ -149,7 +149,7 @@ def exercise(udid, phone, original, original_url, fresh, fresh_url, address):
     # In the default cold run, openurl itself starts the terminated process.
     controls = deliver(fresh_url, "Connect")
     assert "Cancel" in controls and not streams(fresh), "Fresh core contacted before consent"
-    simctl("io", udid, "screenshot", str(SCRATCH / "confirm.png"))
+    simctl("io", udid, "screenshot", "--display=primary", str(SCRATCH / "confirm.png"))
     phone.tap("Connect")
     fresh.watch(1)
     original.watch(0)

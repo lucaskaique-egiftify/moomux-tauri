@@ -103,6 +103,9 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
     def js(script):
         return command("POST", prefix + "/execute/sync", {"script": script, "args": []})
 
+    # DOM rows, so the script can read terminal text; the setting persists in the app's WebKit storage.
+    wait("app page", lambda: js("localStorage.setItem('xtermWebgl', 'false'); return true"))
+
     if remote:
         wait("computer controls", lambda: js("return !!document.querySelector('#computer')?.onclick"))
         js("""localStorage.setItem('xtermWebgl', 'false');
@@ -111,7 +114,7 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
             if (notes?.open) notes.close();
             if (!chooser.open) document.querySelector('#computer').click();""")
         wait("computer chooser", lambda: js("return document.querySelector('#chooser').open"))
-        js(f"""document.querySelector('#host').value = {json.dumps(remote)};
+        js(f"""document.querySelector('#host').value = {json.dumps(remote)}; document.querySelector('#host').dispatchEvent(new Event('input'));
             document.querySelector('#connection').requestSubmit();""")
         assert js("""const saved = document.querySelector('#computers button:last-child');
             if (!saved?.dataset.host) return false;
@@ -139,6 +142,8 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
     retention = "--retention" in sys.argv
     expected = 2 if retention else 1 if real else 4
     wait("initial watch snapshot", lambda: js(f"return document.querySelectorAll('.row').length === {expected}"))
+    # A renderer saved by an earlier run would make the first attach native.
+    js("localStorage.setItem('macTerminalRenderer', 'web'); document.querySelector('#renderer').value = 'web'")
     if "--drop-capture" in sys.argv:
         js("""localStorage.setItem('xtermWebgl', 'false');
             document.querySelector('#mac-notes-sheet[open]')?.close();""")
@@ -339,6 +344,10 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
         return
     if not real and "--tmux" not in sys.argv and js("return !document.querySelector('#renderer').hidden"):
         js("const r=document.querySelector('#renderer'); r.value='native'; r.dispatchEvent(new Event('change'))")
+        # The renderer applies the next time a terminal attaches; the open one stays connected.
+        js("document.querySelector('#detach').click()")
+        wait("detached", lambda: js("return document.querySelector('#terminal').hidden"))
+        js("document.querySelector('#attach').click()")
         wait("native-sized attach", lambda: trace.read_text().count("attach:0") == 2)
         if "--benchmark" in sys.argv:
             wait("native terminal benchmark", lambda: trace.read_text().count("DSR payload=") == 4)

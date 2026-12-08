@@ -123,6 +123,7 @@ def exercise():
             return command("POST", "/session/" + session["sessionId"] + "/execute/sync",
                            {"script": script, "args": []})
 
+        js("localStorage.setItem('xtermWebgl', 'false')")  # DOM rows, so the script can read terminal text
         for id in cases:
             row = f'.row[aria-label="{id}: working"]'
             wait(row, lambda: js(f"return !!document.querySelector('{row}')"))

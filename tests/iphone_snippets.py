@@ -30,7 +30,7 @@ def exercise(phone, core, address):
         phone.tap("Snippets")
         phone.wait_for(label)
         if label == "/clear":
-            simctl("io", phone.udid, "screenshot", str(SCRATCH / "menu.png"))
+            simctl("io", phone.udid, "screenshot", "--display=primary", str(SCRATCH / "menu.png"))
         phone.tap(label)
         expected += sent
         core.input(expected)
