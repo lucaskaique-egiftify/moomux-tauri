@@ -3,7 +3,7 @@ import test from "node:test";
 import { appUrl, launchBrowser } from "./ui-browser.mjs";
 import { installDemoBrowser } from "./ui-demo-browser.mjs";
 
-test("Mac cancelling a Manage confirmation shows the terminal surface again", async t => {
+test("Mac cancelling a Kill tmux confirmation shows the terminal surface again", async t => {
   const browser = await launchBrowser();
   t.after(() => browser.close());
   const page = await browser.newPage({userAgent:"Macintosh"});
@@ -15,15 +15,14 @@ test("Mac cancelling a Manage confirmation shows the terminal surface again", as
     const root = el.closest("[inert], .xterm").parentElement;
     return {inert: !!el.closest("[inert]"), hidden: getComputedStyle(root).visibility === "hidden" || getComputedStyle(el.closest(".xterm")).visibility === "hidden"};
   });
-  await page.locator("#mac-workspace-options").click();
-  await page.locator("#manage").click();
-  await page.locator("#manage-sheet #delete").click();
+  await page.locator('.row[data-session-id="0"]').click({button:"right"});
+  await page.getByRole("menuitem", {name:"Kill tmux", exact:true}).click();
   const ask = page.locator("#action-confirmation");
   await ask.waitFor();
   assert.equal((await surface()).inert, true);
   await ask.getByRole("button", {name:"Cancel"}).click();
   await ask.waitFor({state:"hidden"});
-  await page.locator("#manage-sheet").getByRole("button", {name:"Close"}).or(page.locator("#manage-sheet").getByRole("button", {name:"Done"})).click();
-  await page.locator("#manage-sheet").waitFor({state:"hidden"});
+  // The native close event arrives after the dialog is hidden.
+  await page.waitForFunction(() => !document.querySelector(".xterm-helper-textarea").closest("[inert]"));
   assert.deepEqual(await surface(), {inert:false, hidden:false});
 });
