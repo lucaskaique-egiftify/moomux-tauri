@@ -229,10 +229,12 @@ export function installSessionBatch({ list, state, call, notice, alert, hidePane
       if (failures.length) alert(`Couldn't delete ${failures.length} of ${plan.sessions.length}:\n${failures.join("\n")}`);
       else notice(plan.kind === "Delete" ? `Deleted ${completed} ${completed === 1 ? "session" : "sessions"}.`
         : `${plan.kind}: ${completed} sessions processed.`);
-      if (phone) {
+      // Phones leave Select mode after every action; desktops after a delete, which leaves nothing marked.
+      if (phone || plan.kind === "Delete") {
         marked.clear();
         active = false;
         for (const row of list.querySelectorAll("[aria-pressed]")) row.removeAttribute("aria-pressed");
+        modeChanged?.();
       }
       if (dialog.open) dialog.close();
     } catch (e) {

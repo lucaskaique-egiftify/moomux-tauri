@@ -2,6 +2,8 @@
 <section :class="phoneListToolbar ? 'phone-selection-bar' : 'mac-batch'" aria-label="Selected session actions" :hidden="!view.active">
   <strong role="status" :class="phoneListToolbar ? 'selection-count' : null">{{ view.count }}</strong>
   <button type="button" :disabled="view.finishedDisabled" :title="view.finishedTitle" @click="view.on.finished">{{ phoneListToolbar ? "Merged or Closed" : "Select merged or closed" }}</button>
+  <!-- The Mac app's menu bar hides the toolbar menu that holds the toggle, so the bar has its own way out. -->
+  <button v-if="!phoneListToolbar" type="button" :disabled="view.busy" @click="view.on.toggle">Done</button>
   <div :class="phoneListToolbar ? null : 'mac-batch-actions'">
     <!-- A phone keeps Delete on the bar and lists the other actions in the Actions menu. -->
     <button v-if="phoneListToolbar" type="button" aria-haspopup="true" popovertarget="phone-batch-actions" :disabled="view.menuDisabled">Actions</button>

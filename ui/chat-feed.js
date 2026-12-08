@@ -12,9 +12,11 @@ import { chartFor } from "./chat-chart.js";
 //   card      { cls, summary | (tool, name, label), body, tail, toolId }  a closed <details>
 //   ask       { plan, questions | html, tail, toolId }   a question or plan Claude waits on
 //   change    { call, diff, chart, patches, cut }   a call that changed files, with its diff
-//   steps     { cards }                             the run of calls and thinking, folded
+//   steps     { steps: [{ key, said, cards }] }     the work log: each step is what Claude said, then the calls it made
 //   link      { prefix, label, url }                a link a call made
 //   cut       { text, terminal }                    a one-line note, optionally with Open in terminal
+// feed.sent holds the messages sent from here that the transcript hasn't brought back yet: user nodes, faded
+// while they wait (`pending`), marked once the send failed (`failed`).
 // A card, ask or user node has a `tail`: what follows its input, in order. An entry is
 //   { k: "result", error, text } | { k: "approved" } | { k: "answer", at, text } | { k: "cut" } | { k: "terminal" }
 
@@ -80,23 +82,11 @@ function editDiff(item) {
   return lines;
 }
 
-// The words over a run of folded calls, worded like the terminal: "Ran 2 shell commands, read 1 file".
-const verbs = { Bash: ["ran", "shell command"], Read: ["read", "file"], Grep: ["searched for", "pattern"], Glob: ["searched for", "pattern"],
-  Edit: ["edited", "file"], MultiEdit: ["edited", "file"], Write: ["wrote", "file"], Agent: ["ran", "agent"], Task: ["ran", "agent"],
-  WebFetch: ["fetched", "page"], WebSearch: ["ran", "web search"], ToolSearch: ["loaded", "tool"], Skill: ["used", "skill"] };
+// The work log's counts: its steps, the tool calls in them, and the calls that failed.
 export function stepsSummary(group) {
-  const tools = group.cards.filter(c => c.tool).map(c => c.name);
-  const tally = new Map();
-  for (const tool of tools) {
-    const key = verbs[tool] ? verbs[tool].join("|") : `called|${tool}`;
-    tally.set(key, (tally.get(key) || 0) + 1);
-  }
-  const said = [...tally].map(([key, n]) => {
-    const [verb, noun] = key.split("|");
-    return verb === "called" ? `called ${noun}${n > 1 ? ` ${n} times` : ""}` : `${verb} ${n} ${noun}${n === 1 ? "" : "s"}`;
-  }).join(", ");
-  const failed = group.cards.reduce((sum, c) => sum + (c.cls === "chat-tool" ? c.tail.filter(e => e.k === "result" && e.error).length : 0), 0);
-  return { text: tools.length ? said[0].toUpperCase() + said.slice(1) : "Thinking", failed };
+  const cards = group.steps.flatMap(st => st.cards).map(c => c.t === "change" ? c.call : c).filter(c => c.cls === "chat-tool");
+  const failed = cards.reduce((sum, c) => sum + c.tail.filter(e => e.k === "result" && e.error).length, 0);
+  return { steps: group.steps.length, tools: cards.length, failed };
 }
 
 // root: the session's folder, so its paths show from it; others stay whole.
@@ -109,8 +99,9 @@ export function createFeed(root) {
   const linked = new Set();
   // The last plan Claude wrote to its plans folder; ExitPlanMode's input no longer carries it.
   let planText = null;
-  // The run of tool calls and thinking since the last message, folded.
-  let run = null;
+  // Messages sent from here that the transcript hasn't brought back yet, oldest first.
+  const sent = reactive([]);
+  let replaying = false;
   let serial = 0;
 
   const make = fields => reactive({ key: ++serial, ...fields });
@@ -151,10 +142,9 @@ export function createFeed(root) {
   function link(call, prefix, label, url) {
     if (linked.has(url)) return;
     linked.add(url);
-    const at = call.box || call.group || call;
+    const at = (call.box || call).group || call.box || call;
     const i = list.indexOf(at);
     list.splice(i < 0 ? list.length : i + 1, 0, make({ t: "link", prefix, label, url }));
-    if (run === at) run = null;
   }
   function links(call, item) {
     const input = inputs.get(item.tool_id);
@@ -172,13 +162,13 @@ export function createFeed(root) {
   // an already placed call for its box.
   function change(call, place) {
     if (call.box) return call.box;
-    const box = make({ t: "change", call, diff: null, chart: null, patches: [], cut: false, group: call.group });
+    const box = make({ t: "change", call, diff: null, chart: null, patches: [], cut: false, group: call.group, step: call.step });
     if (place) {
-      const home = call.group ? call.group.cards : list;
+      const home = call.step ? call.step.cards : list;
       home[home.indexOf(call)] = box;
     }
     call.box = box;
-    call.group = null;
+    call.group = call.step = null;
     return box;
   }
 
@@ -202,37 +192,37 @@ export function createFeed(root) {
     return { files, more: item.more_files };
   }
 
-  // A run left with no card goes away.
-  function count(group) {
-    if (group.cards.some(c => c.t === "card")) return;
-    if (run === group) run = null;
-    const i = list.indexOf(group);
-    if (i >= 0) list.splice(i, 1);
+  // A call joins the log the list ends with. Claude's text since then was
+  // narrating the work, not replying, so it moves in as the next step.
+  function stepCalls() {
+    let n = list.length;
+    while (n && list[n - 1].t === "assistant") n--;
+    const said = list.splice(n);
+    let group = list[list.length - 1];
+    if (group?.t !== "steps") list.push(group = make({ t: "steps", steps: [] }));
+    if (said.length || !group.steps.length) group.steps.push({ key: ++serial, said, cards: [] });
+    return [group, group.steps[group.steps.length - 1]];
   }
-  // A folded call that turned out to change files moves out of its run;
-  // the calls after it fold again below it.
-  function unfold(box) {
-    const group = box.group;
-    if (!group) return;
-    const later = group.cards.splice(group.cards.indexOf(box));
-    later.shift();
-    box.group = null;
-    const at = list.indexOf(group);
-    list.splice(at + 1, 0, box);
-    if (later.length) {
-      const rest = make({ t: "steps", cards: later });
-      for (const c of later) c.group = rest;
-      list.splice(at + 2, 0, rest);
-      if (run === group) run = rest;
-      count(rest);
-    } else if (run === group) run = null;
-    count(group);
+
+  // The transcript's user message replaces the one sent from here: the same
+  // text, or else the oldest, since a new frame's message is most likely the
+  // one just sent. A reset frame replays history, so only the same text.
+  // Ones sent before it that never came back (a command like /clear) go too.
+  // ponytail: one that never comes back stays faded until a later one does.
+  // Claude Code turns an attached image's path into [Image #1].
+  const gist = text => text.replace(/\[Image #\d+\]|\S+\.(png|jpe?g|gif|webp|heic)\b/gi, "").replace(/\s+/g, " ").trim();
+  function echoed(text, any) {
+    const waiting = sent.filter(w => !w.failed);
+    const i = waiting.findIndex(w => gist(w.prompt) === gist(text));
+    if (i < 0 && !any) return;
+    for (const w of waiting.slice(0, Math.max(i, 0) + 1)) sent.splice(sent.indexOf(w), 1);
   }
 
   function render(item) {
     let row;
     switch (item.kind) {
       case "text":
+        if (item.role === "user") echoed(item.text || "", !replaying);
         row = item.role === "user" ? make({ t: "user", parts: userParts(item.text || ""), tail: [] })
           : make({ t: "assistant", html: renderSafeMarkdown(item.text || "", { links: true }), cut: !!(item.cut || item.images) });
         break;
@@ -266,13 +256,11 @@ export function createFeed(root) {
           const shell = /running in background with ID: (\w+)/.exec(item.text || "");
           if (shell) shells.set(shell[1], call.label || shell[1]);
           links(call, item);
-          if (call.group) count(call.group);
           // The file's own patch, with line numbers, replaces a diff drawn from the input.
           if (patch) {
             const box = change(call, true);
             box.diff = null;
             box.patches.push(patch);
-            unfold(box);
           }
           if (item.cut || item.images) call.tail.push({ k: "cut" });
           return;
@@ -283,7 +271,7 @@ export function createFeed(root) {
         break;
       }
       case "note":
-        if (item.summary === "image" && !item.text) { run = null; list.push(cut("Image not shown in chat", false)); return; }
+        if (item.summary === "image" && !item.text) { list.push(cut("Image not shown in chat", false)); return; }
         row = card("chat-note", String(noteTitle(item)), item.text);
         if (item.summary === "task-notification" && !/<status>running<\/status>/.test(item.text || ""))
           shells.delete(/<task-id>(\w+)<\/task-id>/.exec(item.text || "")?.[1]);
@@ -296,18 +284,33 @@ export function createFeed(root) {
     if ((item.cut || item.images) && row.t !== "assistant") {
       if (row.t === "change") row.cut = true; else row.tail.push({ k: "cut" });
     }
-    // Calls that changed files stay out, with their diff, as the terminal shows them.
-    const fold = ["thinking", "tool_call", "tool_result"].includes(item.kind) && row.t === "card";
-    if (!fold) { run = null; list.push(row); return; }
-    if (!run) { run = make({ t: "steps", cards: [] }); list.push(run); }
-    row.group = run;
-    run.cards.push(row);
+    // Calls, with any diff below them, and thinking fold into the work log. A chart stays out: Claude drew it to be seen.
+    const fold = ["thinking", "tool_call", "tool_result"].includes(item.kind) && (row.t === "card" || (row.t === "change" && !row.chart));
+    if (!fold) { list.push(row); return; }
+    const [group, step] = stepCalls();
+    row.group = group;
+    row.step = step;
+    step.cards.push(row);
   }
 
   return {
     list,
     shells,
+    sent,
+    // A message sent from here shows at once, faded, until the transcript brings it back.
+    send(prompt) {
+      // A message that didn't send makes way for the next try.
+      for (const w of sent.filter(w => w.failed)) sent.splice(sent.indexOf(w), 1);
+      const mine = make({ t: "user", parts: userParts(prompt), tail: [], prompt, pending: true, failed: false });
+      sent.push(mine);
+      return mine;
+    },
+    // It stays, marked, unless the transcript already brought it back.
+    fail(mine) {
+      if (sent.includes(mine)) { mine.pending = false; mine.failed = true; }
+    },
     apply(frame) {
+      replaying = !!frame.reset;
       if (frame.reset) {
         list.splice(0);
         calls.clear();
@@ -315,7 +318,6 @@ export function createFeed(root) {
         shells.clear();
         linked.clear();
         planText = null;
-        run = null;
         if (frame.more) list.push(cut("Earlier messages are in the terminal.", true));
       }
       for (const item of frame.items || []) render(item);

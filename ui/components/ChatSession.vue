@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, useTemplateRef } from "vue";
 import { createFeed } from "../chat-feed.js";
 import ChatFoot from "./ChatFoot.vue";
 import ChatItem from "./ChatItem.vue";
@@ -43,12 +43,30 @@ function connect() {
   });
 }
 
+// A message sent from here shows at once, faded, below the list, until the transcript brings it back.
+provide("chatSend", prompt => foot.value.submit(prompt));
+provide("chatSent", {
+  add(prompt) {
+    const mine = feed.send(prompt);
+    nextTick(() => { scroll.value.scrollTop = scroll.value.scrollHeight; });
+    return mine;
+  },
+  fail: mine => feed.fail(mine),
+});
+
 defineExpose({ focus: () => foot.value.focus() });
 
 onMounted(() => {
   fit = new ResizeObserver(() => {
     height = scroll.value.clientHeight;
-    if (pinned) scroll.value.scrollTop = scroll.value.scrollHeight;
+    if (!pinned) return;
+    // When the area grows (the keyboard hides), WebKit on iOS clamps scrollTop
+    // but leaves its native scroll view on the old offset, and the messages
+    // catch up with the message box about half a second later. Only a script
+    // scroll that changes scrollTop moves that view: step off the bottom and
+    // back, in the same frame.
+    scroll.value.scrollTop = scroll.value.scrollHeight - scroll.value.clientHeight - 1;
+    scroll.value.scrollTop = scroll.value.scrollHeight;
   });
   fit.observe(scroll.value);
   connect();
@@ -65,6 +83,7 @@ onBeforeUnmount(() => {
   <div ref="scroll" class="chat-scroll" @scroll="onScroll">
     <p class="chat-status" role="status">{{ status }}</p>
     <div class="chat-list" role="log"><ChatItem v-for="node in feed.list" :key="node.key" :node="node" :chat="chat" /></div>
+    <div class="chat-sent"><ChatItem v-for="node in feed.sent" :key="node.key" :node="node" :chat="chat" /></div>
     <p class="chat-running" :hidden="!feed.shells.size">{{ running }}</p>
   </div>
   <ChatFoot ref="foot" :chat="chat" />
