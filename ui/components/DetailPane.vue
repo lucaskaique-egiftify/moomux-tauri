@@ -7,7 +7,7 @@
       </button>
       <button id="pane-changes" type="button" aria-label="View Changes" title="View Changes" :disabled="phoneClient && (!detail.phoneGit.changes || detail.phoneGit.busy)" hidden><span class="header-label">+/−</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5v6m-3-3h6m-2 13L18 3m-2 15h6"/></svg></button>
       <button v-if="!desktop" id="manage" aria-label="Actions…" title="Actions…" :hidden="!store.online || !session"><span class="header-label">Actions…</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12h.1m3.9 0h.1m3.9 0h.1"/></svg></button>
-      <button v-if="!desktop" id="view-toggle" type="button" aria-label="Chat" title="Chat" hidden><span class="header-label">Chat</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg></button>
+      <button v-if="!desktop" id="view-toggle" type="button" aria-label="Chat" title="Chat" hidden><span class="header-label">Chat</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-5 4v-4a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z"/></svg></button>
       <Teleport v-if="desktop" :to="layout.wide ? '.mac-toolbar-actions' : '#detail > header'" defer>
         <div class="mac-toolbar-terminal-actions" role="group" aria-label="Terminal actions"></div>
       </Teleport>
@@ -22,7 +22,7 @@
       </Teleport>
       <!-- Chat comes last: the group is right-aligned, so the switch stays put when chat hides Detach and Info. -->
       <Teleport v-if="desktop" to=".mac-toolbar-terminal-actions" defer>
-        <button id="view-toggle" type="button" aria-label="Chat" title="Chat" hidden><span class="header-label">Chat</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg></button>
+        <button id="view-toggle" type="button" aria-label="Chat" title="Chat" hidden><span class="header-label">Chat</span><svg class="phone-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-5 4v-4a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z"/></svg></button>
       </Teleport>
     </header>
     <div id="placeholder" :class="{ 'mac-inspector': desktop && !!store.inspector?.session }"><div id="session-context"><h1 id="heading">{{ session?.name || (desktop ? "No session selected" : "Select a session") }}</h1>

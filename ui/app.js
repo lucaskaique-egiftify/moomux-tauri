@@ -8,7 +8,7 @@ import { ClipboardAddon } from "@xterm/addon-clipboard";
 import "@xterm/xterm/css/xterm.css";
 import "./terminal-fonts.css";
 import "./style.css";
-import { mountChat } from "./chat-view.js";
+import { draftKey, mountChat } from "./chat-view.js";
 import "./iphone-terminal-type.css";
 import "./iphone-sheets.css";
 import "./mac-dialogs.css";
@@ -489,7 +489,7 @@ const workspaceActions = () => ({
     ...(store.snapshot.folder_rows?.length ? { group: store.folderFirst ? "project" : "folder" } : {}),
     ...(store.switching ? {} : { computer: true, refresh: true }),
     ...(store.online && !store.switching ? { new: true } : {}),
-    ...(store.pane && panes.get(store.selected) === store.pane && !$("terminal").hidden ? {
+    ...(chat || store.pane && panes.get(store.selected) === store.pane && !$("terminal").hidden ? {
       detach: true, ...(store.online && !store.switching ? { info: true, "terminal-actions": true } : {}),
     } : {}),
     ...(macBatch.canToggle ? { "select-sessions": macBatch.active ? "finish" : "start" } : {}),
@@ -614,7 +614,7 @@ function selectSession(id, { detailsOnly = false, autoAttach = true, explicit = 
   if (phoneClient && !document.body.classList.contains("selected")) phoneListScroll = $("sessions").scrollTop;
   document.body.classList.add("selected");
   draw();
-  if (!detailsOnly && canAttach(store.snapshot.views[id]) && chatSessions.has(chatKey(id))) openChat();
+  if (!detailsOnly && canAttach(store.snapshot.views[id]) && chatSessions.has(chatKey(id)) && (explicit || !manualAttach.has(id))) openChat();
   else if (autoAttach && (explicit || !manualAttach.has(id)) && !detailsOnly && !store.pane && canAttach(store.snapshot.views[id]) &&
       (phoneClient || matchMedia("(min-width:651px)").matches)) openPane();
 }
@@ -647,12 +647,13 @@ function updateInspector(forceSummary = false) {
   updateSessionCommands?.();
   if (phoneClient) {
     const terminalVisible = store.pane && !store.showingPaneDetails;
-    for (const id of ["pane-details", "pane-new", "pane-computer", "pane-detach"]) {
-      $(id).hidden = !terminalVisible;
-    }
+    // Over the chat, More offers the terminal's actions that need no terminal.
+    const sessionVisible = terminalVisible || !!chat;
+    for (const id of ["pane-details", "pane-detach"]) $(id).hidden = !terminalVisible;
+    for (const id of ["pane-new", "pane-computer"]) $(id).hidden = !sessionVisible;
     $("pane-browser").hidden = !terminalVisible || !(iosClient || androidPreview);
     $("pane-attach-files").hidden = !terminalVisible || !store.pane.pickFiles;
-    const label = terminalVisible ? "More" : "Actions…";
+    const label = sessionVisible ? "More" : "Actions…";
     $("manage").setAttribute("aria-label", label);
     $("manage").title = label;
   }
@@ -660,11 +661,12 @@ function updateInspector(forceSummary = false) {
   const session = store.snapshot.sessions?.find(s => s.id === store.selected);
   $("desktop-changes-open").hidden = !hasChanges(session);
   $("desktop-changes-open").disabled = !store.online || store.switching;
-  const attached = store.pane && panes.get(store.selected) === store.pane && session && !$("terminal").hidden;
+  // Info shows the details beside the terminal or the chat.
+  const shown = chat || (store.pane && panes.get(store.selected) === store.pane && session && !$("terminal").hidden && store.pane.instance);
   const info = $("terminal-info");
-  info.hidden = !attached;
+  info.hidden = !shown;
   info.disabled = !store.online || store.switching;
-  if (!attached || info.disabled || infoInstance !== store.pane.instance) infoInstance = null;
+  if (!shown || info.disabled || infoInstance !== shown) infoInstance = null;
   info.setAttribute("aria-expanded", String(!!infoInstance));
   $("detail").classList.toggle("attached-info", !!infoInstance);
   $("placeholder").hidden = (!$("terminal").hidden || !!chat) && !infoInstance;
@@ -703,10 +705,10 @@ if (desktop) {
     info.removeAttribute("aria-keyshortcuts");
   }
   info.onclick = () => {
-    if (!store.pane || info.hidden || info.disabled || workspaceMenuOpen()) return;
-    infoInstance = infoInstance ? null : store.pane.instance;
+    if (!(chat || store.pane) || info.hidden || info.disabled || workspaceMenuOpen()) return;
+    infoInstance = infoInstance ? null : chat || store.pane.instance;
     updateInspector();
-    store.pane.hide(false); // Keep the attached renderer as the keyboard target.
+    store.pane?.hide(false); // Keep the attached renderer as the keyboard target.
   };
   if (macDesktop) document.addEventListener("keydown", event => {
     if ((window.moomuxNativeMacMenus && window.webkit?.messageHandlers?.moomuxSessionMenu) ||
@@ -714,7 +716,7 @@ if (desktop) {
         event.defaultPrevented || event.isComposing || info.hidden || info.disabled ||
         workspaceMenuOpen()) return;
     const focus = document.activeElement;
-    if (!focus.closest("#terminal .xterm-helper-textarea") &&
+    if (!focus.closest("#terminal .xterm-helper-textarea, #chat textarea") &&
         (focus.closest("input, textarea, select, iframe") || focus.isContentEditable)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -1028,10 +1030,13 @@ function closePane() {
 
 function detachPane(id = store.selected) {
   const retained = panes.get(id);
-  if (!retained) return;
+  if (!retained && chat?.id !== id) return;
   manualAttach.add(id);
   manualDetach.add(id);
-  release(id, retained, false);
+  if (retained) return release(id, retained, false);
+  // The chat holds no tmux client: Detach leaves it for the details, as it leaves the terminal.
+  closeChat();
+  updateInspector();
 }
 
 function release(id, retained, streamEnded = true) {
@@ -1065,6 +1070,7 @@ function closeChat() {
   $("chat").hidden = true;
   $("chat").replaceChildren();
   $("placeholder").hidden = !$("terminal").hidden;
+  $("detach").hidden = $("pane-changes").hidden = true;
 }
 // Chat replaces the terminal: no tmux client stays attached behind it.
 function openChat() {
@@ -1074,6 +1080,9 @@ function openChat() {
   $("placeholder").hidden = true;
   $("terminal").hidden = true;
   $("chat").hidden = false;
+  // The terminal's header, with Terminal in place of Chat.
+  $("detach").hidden = false;
+  $("pane-changes").hidden = !phoneClient;
   const root = store.snapshot.sessions?.find(s => s.id === store.selected)?.worktree_path;
   const openUrl = url => iosClient && phoneTag ? phoneTag.open(url) : openWeb(url);
   chat = mountChat($("chat"), { invoke, Channel, host: store.host, id: store.selected, root, openUrl, action: sessionAction, onTerminal: () => showChat(false) });
@@ -1093,15 +1102,16 @@ function showChat(on) {
 function updateViewToggle() {
   const session = store.snapshot.sessions?.find(s => s.id === store.selected);
   const toggle = $("view-toggle");
-  // A terminal action, like Detach: shown while the terminal or chat is.
-  toggle.hidden = !session || !(session.agent || "claude").startsWith("claude") || store.showingPaneDetails ||
+  // A terminal action, like Detach: shown while the terminal or chat is. Every
+  // agent gets it: the core checks the pane and refuses chat when claude isn't running there.
+  toggle.hidden = !session || store.showingPaneDetails ||
     ($("terminal").hidden && !chat);
   const label = chat ? "Terminal" : "Chat";
   toggle.dataset.mode = chat ? "chat" : "terminal";
   toggle.setAttribute("aria-label", label);
   toggle.title = label;
   toggle.querySelector(".header-label").textContent = label;
-  toggle.querySelector("path").setAttribute("d", chat ? "M4 6l6 6-6 6m8 0h8" : "M4 5h16v11H9l-5 4z");
+  toggle.querySelector("path").setAttribute("d", chat ? "M4 6l6 6-6 6m8 0h8" : "M6 4h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-5 4v-4a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z");
 }
 $("view-toggle").onclick = () => showChat(!chat);
 
@@ -2202,7 +2212,10 @@ const { phoneChanges, openFile, openTerminalFile, showTerminalFile, askDelete, a
     store.snapshot.sessions?.find(s => s.id === id),
   sessionById: id => store.online && !store.switching && store.snapshot.sessions?.find(s => s.id === id),
   onDeleting: id => { deletingSession = id; },
-  onDeleted: id => { if (phoneClient && store.selected === id) leavePhoneSession(); },
+  onDeleted: id => {
+    localStorage.removeItem(draftKey(store.host, id));
+    if (phoneClient && store.selected === id) leavePhoneSession();
+  },
   reviewLive: id => ["working", "needs-input", "background", "done"].includes(store.snapshot.views[id]?.state),
   phoneTag,
   onManageRefresh: refresh => { refreshManageActions = refresh; },
