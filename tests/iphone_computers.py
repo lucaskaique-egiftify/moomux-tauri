@@ -86,7 +86,7 @@ def settle_first_launch(udid):
                               capture_output=True, text=True).stdout
         if "Don’t Allow" in tree:
             ready_since = None
-            subprocess.run(["axe", "tap", "--label", "Allow", "--udid", udid], check=True)
+            subprocess.run(["axe", "tap", "--label", "Allow", "--udid", udid], capture_output=True)  # a miss is retried by the caller
         elif "|Done|" in tree:  # the What’s New sheet, in the page
             ready_since = None
             # Its Done button sits below the visible screen on this device, so drag the sheet down.
@@ -144,7 +144,7 @@ class Phone:
             # time the app asks. It covers the app, so allow it and look again.
             if "Don’t Allow" not in raw:
                 break
-            subprocess.run(["axe", "tap", "--label", "Allow", "--udid", self.udid], check=True)
+            subprocess.run(["axe", "tap", "--label", "Allow", "--udid", self.udid], capture_output=True)  # a miss is retried by the caller
             time.sleep(0.5)
         return json.loads(raw)
 
