@@ -43,7 +43,7 @@ import "./usage.css";
 import "./mac-notes.css";
 import { updateUsage } from "./usage.js";
 import { installReleaseNotes } from "./release-notes.js";
-import { applyPalette, hasTmux, knownState, stateLabel } from "./session-state.js";
+import { applyPalette, knownState, stateLabel } from "./session-state.js";
 import { sessionBadges } from "./session-badges.js";
 import { installOrganization } from "./file-reorder.js";
 import { installProjectDrag, orderedProjectNames, projectGroupsInOrder } from "./mac-project-drag.js";
@@ -337,7 +337,7 @@ const refreshMacMenu = desktop && installPilotMenu($("sessions"),
       const toggle = (flag, kind, on, off) => ({ label: all(flag) ? off : on, identity: all(flag),
         run: () => macBatch.act(kind) });
       const paths = batch.map(s => s.worktree_path).filter(Boolean);
-      const alive = batch.some(s => hasTmux(store.snapshot.views[s.id]?.state));
+      const alive = batch.some(s => ["working", "background", "done", "needs-input"].includes(store.snapshot.views[s.id]?.state));
       const filing = name => ({ label: name || "None", group: name ? "folders" : "none",
         identity: [name, batch.map(s => s.id)], disabled: batch.every(s => (s.folder || "") === name),
         run: async () => {
@@ -406,9 +406,8 @@ function sessionActions(session) {
   const actions = { edit: true, tags: true, pin: session.pinned ? "off" : "on",
     archive: session.archived ? "off" : "on" };
   if (!session.protected) actions.delete = true;
-  const state = store.snapshot.views[id]?.state;
-  if (hasTmux(state)) actions.kill = true;
-  if (["working", "background", "done", "needs-input"].includes(state)) {
+  if (["working", "background", "done", "needs-input"].includes(store.snapshot.views[id]?.state)) {
+    actions.kill = true;
     if (folds.config.projects && folds.config.projects[session.project]?.kind !== "plain") actions.review = true;
   }
   if (!store.host && localSocket && session.worktree_path?.startsWith("/") && $("diff-tool-path").value.trim()) {

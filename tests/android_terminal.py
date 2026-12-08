@@ -5,10 +5,10 @@
     python3 tests/android_terminal.py --serial emulator-5584 --sticky-keyboard
     python3 tests/android_terminal.py --serial emulator-5584 --entry-keyboard
 
-Requires adb, Tesseract, and an emulator with no saved computers. Dismiss
-What's New before running. Enable the on-screen keyboard for the lifecycle
-sticky-keyboard and entry-keyboard checks. The test pairs to the disposable listener through
-an adb reverse forwarding rule.
+Requires adb (on PATH, or pass --adb), Tesseract, and a disposable emulator with the debug app
+installed. The script clears the app's data, grants it the notification permission, closes
+What's New and pairs to the disposable listener through an adb reverse forwarding rule. Enable the
+on-screen keyboard for the lifecycle, sticky-keyboard and entry-keyboard checks.
 """
 import argparse
 from contextlib import ExitStack
@@ -54,10 +54,40 @@ class Emulator:
                 raise AssertionError(f"Expected {label!r}; available: {labels}; {dump[:100]!r}")
             time.sleep(0.2)
 
+    def close_whats_new(self):
+        """What's New opens a couple of seconds after the first Watch on a clean app. Close it."""
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            dump = self.run("exec-out", "uiautomator", "dump", "/dev/tty")
+            start, end = dump.find(b"<?xml"), dump.rfind(b"</hierarchy>")
+            if start >= 0 and end >= start:
+                for node in ET.fromstring(dump[start:end + len(b"</hierarchy>")]).iter("node"):
+                    if "Done" in (node.get("text"), node.get("content-desc")) and node.get("enabled") == "true":
+                        x, y, right, bottom = map(int, re.findall(r"-?\d+", node.attrib["bounds"]))
+                        self.run("shell", "input", "tap", str((x + right) // 2), str((y + bottom) // 2))
+                        return
+            time.sleep(0.5)
+
+    @staticmethod
+    def erase_cursor(path):
+        """Paint over the terminal's solid cursor block: it touches the last letter and makes OCR
+        misread it. Strokes of glyphs are thin and survive the erosion, the block does not.
+        Skipped without Pillow."""
+        try:
+            from PIL import Image, ImageFilter
+        except ImportError:
+            return
+        image = Image.open(path).convert("RGB")
+        light = image.convert("L").point(lambda value: 255 if value > 150 else 0)
+        block = light.filter(ImageFilter.MinFilter(11)).filter(ImageFilter.MaxFilter(17))
+        image.paste((26, 27, 38), mask=block)
+        image.save(path)
+
     def verify_echo(self, marker, screenshot):
         deadline = time.monotonic() + 10
         while True:
             screenshot.write_bytes(self.run("exec-out", "screencap", "-p"))
+            self.erase_cursor(screenshot)
             text = subprocess.check_output(
                 ["tesseract", screenshot, "stdout", "--psm", "6"], text=True, stderr=subprocess.DEVNULL
             )
@@ -173,6 +203,11 @@ def main():
     emulator = Emulator(args.adb, args.serial)
     scratch = Path(".build/android-lifecycle") if args.lifecycle else SCRATCH
     scratch.mkdir(parents=True, exist_ok=True)
+    # A clean app, with the notification prompt answered: its state must not depend on earlier runs.
+    emulator.run("shell", "pm", "clear", PACKAGE)
+    emulator.run("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
+    # The emulator counts the host keyboard as a hardware one and hides the on-screen keyboard.
+    emulator.run("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
     with fixture("127.0.0.1", "core", scratch, port=0, drop_capture=True) as core, ExitStack() as cleanup:
         port = re.search(r"^port:(\d+)$", core.log.read_text(), re.MULTILINE)[1]
         endpoint = f"127.0.0.1:{port}"
@@ -181,6 +216,7 @@ def main():
         link = f"moomux://connect?host=127.0.0.1&port={port}"
         emulator.run("shell", f"am start -W -a android.intent.action.VIEW -d '{link}' -p {PACKAGE}")
         emulator.tap("Connect")
+        emulator.close_whats_new()
         emulator.tap("Compare terminal renderers: needs-input")
         core.expect("session 0 attached", lambda lines: "attach:0" in lines)
         if args.lifecycle:

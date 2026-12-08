@@ -42,6 +42,16 @@ def wait(description, check):
     raise RuntimeError(f"Timed out: {description}")
 
 
+def require_unlocked_screen():
+    """A locked or sleeping screen stops WebKit from painting: pages load but xterm.js renders no
+    rows, and key events do not arrive. Skip (exit 77) instead of failing with a timeout."""
+    root = subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, text=True).stdout
+    if "<key>CGSSessionScreenIsLocked</key>\n\t\t<true/>" in root.replace("\t\t\t", "\t\t"):
+        print("SKIP (needs a human): the screen is locked, so the app window cannot paint. Unlock the Mac "
+              "and keep it awake (caffeinate -d) while the script runs.")
+        sys.exit(77)
+
+
 def reset_window_frame():
     """Forget the dev build's saved window frame, so an earlier run's size (--keybar leaves it at
     580 wide, which forces the compact layout) cannot change this one.
@@ -49,6 +59,7 @@ def reset_window_frame():
     An unbundled build saves it in the `moomux-tauri` defaults domain, not in the HOME the script
     sets. This touches that one key of that one domain, never the installed app's `app.moomux.*`.
     """
+    require_unlocked_screen()
     subprocess.run(["defaults", "delete", "moomux-tauri", "NSWindow Frame MoomuxPreviewMainWindow"],
                    capture_output=True)
 
@@ -254,14 +265,11 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
             if (!item || item.getAttribute('aria-disabled') === 'true') return false;
             item.click(); return true"""), js("""return [...document.querySelectorAll('.pilot-row-menu [role=menuitem]')]
                 .map(i => i.textContent + ':' + i.getAttribute('aria-disabled'))""")
-        # Kill tmux asks first.
+        # Kill tmux asks first. (The proxy shows the real core's "unknown" session as working, which
+        # is what makes the app offer Kill tmux.)
         wait("kill confirmation", lambda: js("return !!document.querySelector('.pilot-confirm')"))
         js("""[...document.querySelectorAll('.pilot-confirm button')].find(b => b.textContent === 'Kill tmux').click()""")
-        try:
-            wait("parked tmux session", lambda: "trial" not in sessions())
-        except RuntimeError:
-            print(reconnect.methods, js("return [[...document.querySelectorAll('.pilot-confirm button')].map(b => b.outerHTML.slice(0, 250)), document.querySelector('#pane-error')?.textContent, document.querySelector('[role=alertdialog]')?.outerHTML.slice(0,800)]"))
-            raise
+        wait("parked tmux session", lambda: "trial" not in sessions())
         parked = time.monotonic() - start
         assert parked < 2
         wait("retry fails closed", lambda: js("""return document.querySelector('#terminal').hidden &&

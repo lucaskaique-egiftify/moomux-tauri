@@ -16,7 +16,7 @@ import subprocess
 import time
 from urllib.parse import urlencode
 
-from iphone_computers import A, B, Phone, SESSION, fixture
+from iphone_computers import A, B, Phone, SESSION, fixture, settle_first_launch
 
 
 SCRATCH = Path(".build/link-test")
@@ -115,7 +115,9 @@ def scanner_unavailable(udid, phone, original, original_address, fresh, address)
 def exercise(udid, phone, original, original_url, fresh, fresh_url, address):
     def deliver(url, action):
         simctl("openurl", udid, url)
-        deadline = time.monotonic() + 20
+        # A cold start on a fresh simulator also shows Safari's "Open in Moomux?", the notification
+        # prompt and What's New before the consent dialog.
+        deadline = time.monotonic() + 60
         while True:
             try:
                 snapshot = phone.tree()
@@ -151,6 +153,7 @@ def exercise(udid, phone, original, original_url, fresh, fresh_url, address):
     assert "Cancel" in controls and not streams(fresh), "Fresh core contacted before consent"
     simctl("io", udid, "screenshot", "--display=primary", str(SCRATCH / "confirm.png"))
     phone.tap("Connect")
+    settle_first_launch(udid)  # What's New sits under the consent dialog on a fresh simulator.
     fresh.watch(1)
     original.watch(0)
     phone.tap(SESSION)

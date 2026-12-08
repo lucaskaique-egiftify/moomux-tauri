@@ -94,7 +94,8 @@ not matter.
   renderer, the `ghostty-trial` feature (it adds the renderer switch the scripts use):
   `cargo build -p moomux-tauri --features desktop-webdriver,ghostty-trial`. Each run uses a scratch
   `HOME` and resets the one saved window-frame key of the dev build (`moomux-tauri` defaults domain).
-  Two checks need macOS permissions for the terminal you run them from: reading the native terminal
+  Keep the Mac unlocked and awake (`caffeinate -d`): a locked screen stops WebKit from painting, so the
+  scripts print `SKIP (needs a human)` and exit 77. Two checks need macOS permissions for the terminal you run them from: reading the native terminal
   from a window screenshot (`mac_smoke.py --retention --ghostty`) needs Screen Recording, and the paint
   benchmark (`--paint`) needs Screen Recording and Accessibility. Without them the script prints
   `SKIP (needs a human)` and exits 77. Run those from a foreground terminal with the permissions granted
