@@ -33,6 +33,14 @@ test("iPhone list: bottom search and leading filter disclosure respect the safe 
     await page.locator(".phone-list").evaluate(el => getComputedStyle(el).backgroundColor));
   const groups = page.locator("#sessions .phone-list-groups");
   assert.equal(await groups.count(), 1);
+  assert.equal(await groups.evaluate(el => getComputedStyle(el).borderTopLeftRadius), "22px");
+  // The selected highlight spans the row's More button too: it is on the row's wrapper.
+  assert.deepEqual(await page.locator('#sessions [data-session-id="1"]').evaluate(row => {
+    row.setAttribute("aria-current", "true");
+    const colors = [getComputedStyle(row.parentElement).backgroundColor, getComputedStyle(row).backgroundColor];
+    row.removeAttribute("aria-current");
+    return colors.map(color => color === "rgba(0, 0, 0, 0)");
+  }), [false, true]);
   const bands = groups.locator(":scope > .folder-action-header");
   assert.equal(await bands.count(), 2);
   const [firstBand, nextBand, last] = await Promise.all([

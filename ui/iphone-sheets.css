@@ -252,13 +252,19 @@ html.ios body:not(.selected):has(.phone-list) { background: light-dark(#f2f2f7, 
   content: "✓"; color: white; background: var(--phone-tint); border-color: transparent; font: 600 16px system-ui;
 }
 @media (max-width: 650px) {
-  .ios .phone-list #sessions { padding-block-start: 10px; padding-inline: 0; --phone-row-gap: 5px }
-  /* One full-width grouped list, as wide as the terminal. Project headers draw
-     a tertiary band on the same secondary surface as their rows. */
+  .ios .phone-list #sessions { padding-block-start: 10px; --phone-row-gap: 5px }
+  /* One inset grouped card with rounded corners. Project headers draw a
+     tertiary band on the same secondary surface as their rows. */
   .phone-list-groups {
     overflow: clip;
+    border-radius: 22px;
     background: light-dark(#fff, #1c1c1e);
   }
+  /* The selected highlight spans the whole row, under its More button too. */
+  .ios #sessions .phone-list-groups .session-with-details:has(> .row[aria-current=true]) {
+    background: color-mix(in srgb, Highlight 23%, transparent);
+  }
+  .ios #sessions .phone-list-groups .session-with-details > .row[aria-current=true] { background: transparent }
   /* The group card rounds its own corners; a row must not, or the selected
      highlight rounds under the project header. The :is() matches the
      specificity of the first-row rule in session-state.css. */
