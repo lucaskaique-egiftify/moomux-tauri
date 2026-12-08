@@ -122,7 +122,18 @@ def lifecycle(emulator, core, scratch):
         return [(m["args"]["cols"], m["args"]["rows"]) for m in messages
                 if m["method"] in ("Attach", "AttachExisting", "ResizeAttach")]
 
+    def settled(quiet=2.0):
+        """Wait until no RPC has reached the core for `quiet` seconds. A keyboard resize can replace the
+        attachment (the prompt is redrawn), and text typed meanwhile lands in the old prompt."""
+        last, since = None, time.monotonic()
+        while time.monotonic() - since < quiet:
+            now = core.log.read_text().count("rpc:")
+            if now != last:
+                last, since = now, time.monotonic()
+            time.sleep(0.2)
+
     wait_for_keyboard(emulator, True)
+    settled()
     before = secrets.choice(WORDS)
     after = secrets.choice([word for word in WORDS if word != before])
     emulator.run("shell", "input", "text", before)
@@ -151,6 +162,7 @@ def lifecycle(emulator, core, scratch):
     resumed = wait_state("terminal activity resumed", foreground, lambda s: PACKAGE in s)
     assert emulator.run("shell", "pidof", PACKAGE) == pid, "App process restarted"
     core.input(before)
+    settled()
     emulator.run("shell", "input", "text", after)
     core.input(before + after)
     # With the attachment replaced by a resize, the prompt holds only what was typed since.
