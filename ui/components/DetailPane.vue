@@ -56,7 +56,7 @@
       <MacInspector v-if="desktop" />
     </div>
     <div id="terminal" hidden></div>
-    <div id="chat" hidden></div>
+    <ChatView />
     <template id="terminal-keys"></template>
   </section>
 </template>
@@ -70,6 +70,7 @@ import { checkWords } from "../mac-inspector.js";
 import MacInspector from "./MacInspector.vue";
 import ParkedAttach from "./ParkedAttach.vue";
 import DomNode from "./DomNode.vue";
+import ChatView from "./ChatView.vue";
 
 // app.js's details() fills store.detail; it owns the state this pane cannot see (create hints, renderers, in-flight launches).
 const detail = computed(() => store.detail || { stateLabel: "", state: "unknown", quip: "", hint: "", drawing: "", canAttach: false,

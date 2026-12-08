@@ -1,4 +1,4 @@
-import { watch as watchStore } from "vue";
+import { markRaw, watch as watchStore } from "vue";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { ImageAddon } from "@xterm/addon-image";
@@ -8,7 +8,8 @@ import { ClipboardAddon } from "@xterm/addon-clipboard";
 import "@xterm/xterm/css/xterm.css";
 import "./terminal-fonts.css";
 import "./style.css";
-import { draftKey, mountChat } from "./chat-view.js";
+import { draftKey } from "./chat-draft.js";
+import "./chat-view.css";
 import "./iphone-terminal-type.css";
 import "./iphone-sheets.css";
 import "./mac-dialogs.css";
@@ -174,8 +175,6 @@ let parkedLaunch = null;
 let watchRetry = 0;
 let phoneNotices;
 let watchDisconnects = 0;
-// The selected session's chat, shown in place of its terminal.
-let chat = null;
 // Sessions the user switched to chat, as a JSON list of "host|id".
 const chatSessions = new Set(JSON.parse(localStorage.getItem("chatSessions") || "[]"));
 let infoInstance = null;
@@ -491,7 +490,7 @@ const workspaceActions = () => ({
     ...(store.snapshot.folder_rows?.length ? { group: store.folderFirst ? "project" : "folder" } : {}),
     ...(store.switching ? {} : { computer: true, refresh: true }),
     ...(store.online && !store.switching ? { new: true } : {}),
-    ...(chat || store.pane && panes.get(store.selected) === store.pane && !$("terminal").hidden ? {
+    ...(store.chat || store.pane && panes.get(store.selected) === store.pane && !$("terminal").hidden ? {
       detach: true, ...(store.online && !store.switching ? { info: true, "terminal-actions": true } : {}),
     } : {}),
     ...(macBatch.canToggle ? { "select-sessions": macBatch.active ? "finish" : "start" } : {}),
@@ -650,7 +649,7 @@ function updateInspector(forceSummary = false) {
   if (phoneClient) {
     const terminalVisible = store.pane && !store.showingPaneDetails;
     // Over the chat, More offers the terminal's actions that need no terminal.
-    const sessionVisible = terminalVisible || !!chat;
+    const sessionVisible = terminalVisible || !!store.chat;
     for (const id of ["pane-details", "pane-detach"]) $(id).hidden = !terminalVisible;
     for (const id of ["pane-new", "pane-computer"]) $(id).hidden = !sessionVisible;
     $("pane-browser").hidden = !terminalVisible || !(iosClient || androidPreview);
@@ -664,14 +663,14 @@ function updateInspector(forceSummary = false) {
   $("desktop-changes-open").hidden = !hasChanges(session);
   $("desktop-changes-open").disabled = !store.online || store.switching;
   // Info shows the details beside the terminal or the chat.
-  const shown = chat || (store.pane && panes.get(store.selected) === store.pane && session && !$("terminal").hidden && store.pane.instance);
+  const shown = store.chat || (store.pane && panes.get(store.selected) === store.pane && session && !$("terminal").hidden && store.pane.instance);
   const info = $("terminal-info");
   info.hidden = !shown;
   info.disabled = !store.online || store.switching;
   if (!shown || info.disabled || infoInstance !== shown) infoInstance = null;
   info.setAttribute("aria-expanded", String(!!infoInstance));
   $("detail").classList.toggle("attached-info", !!infoInstance);
-  $("placeholder").hidden = (!$("terminal").hidden || !!chat) && !infoInstance;
+  $("placeholder").hidden = (!$("terminal").hidden || !!store.chat) && !infoInstance;
   store.inspector = { session: !$("placeholder").hidden && session || null, view: store.snapshot.views[store.selected],
     connected: store.online && !store.switching, force: forceSummary };
 }
@@ -707,8 +706,8 @@ if (desktop) {
     info.removeAttribute("aria-keyshortcuts");
   }
   info.onclick = () => {
-    if (!(chat || store.pane) || info.hidden || info.disabled || workspaceMenuOpen()) return;
-    infoInstance = infoInstance ? null : chat || store.pane.instance;
+    if (!(store.chat || store.pane) || info.hidden || info.disabled || workspaceMenuOpen()) return;
+    infoInstance = infoInstance ? null : store.chat || store.pane.instance;
     updateInspector();
     store.pane?.hide(false); // Keep the attached renderer as the keyboard target.
   };
@@ -978,11 +977,10 @@ async function watch() {
       retained.awaitingLive = false;
       if (!next.views[id] || next.views[id].state === "parked") release(id, retained);
     }
-    if (chat && !canAttach(next.views[chat.id])) {
+    if (store.chat && !canAttach(next.views[store.chat.id])) {
       closeChat();
       if (phoneClient) details(); else updateInspector();
     }
-    chat?.state(next.views[chat.id]?.state);
     showSessionCount();
     focusCreatedSession();
     draw();
@@ -1032,7 +1030,7 @@ function closePane() {
 
 function detachPane(id = store.selected) {
   const retained = panes.get(id);
-  if (!retained && chat?.id !== id) return;
+  if (!retained && store.chat?.id !== id) return;
   manualAttach.add(id);
   manualDetach.add(id);
   if (retained) return release(id, retained, false);
@@ -1065,30 +1063,27 @@ function release(id, retained, streamEnded = true) {
 }
 
 const chatKey = id => `${store.host}|${id}`;
+// The selected session's chat, shown in place of its terminal, is store.chat: ChatView.vue draws it
+// while it is set, and its teardown ends the conversation stream.
 function closeChat() {
-  if (!chat) return;
-  chat.dispose();
-  chat = null;
-  $("chat").hidden = true;
-  $("chat").replaceChildren();
+  if (!store.chat) return;
+  store.chat = null;
   $("placeholder").hidden = !$("terminal").hidden;
   $("detach").hidden = $("pane-changes").hidden = true;
 }
 // Chat replaces the terminal: no tmux client stays attached behind it.
 function openChat() {
-  if (chat?.id === store.selected) return;
+  if (store.chat?.id === store.selected) return;
   closePane();
   closeChat();
   $("placeholder").hidden = true;
   $("terminal").hidden = true;
-  $("chat").hidden = false;
   // The terminal's header, with Terminal in place of Chat.
   $("detach").hidden = false;
   $("pane-changes").hidden = !phoneClient;
   const root = store.snapshot.sessions?.find(s => s.id === store.selected)?.worktree_path;
   const openUrl = url => iosClient && phoneTag ? phoneTag.open(url) : openWeb(url);
-  chat = mountChat($("chat"), { invoke, Channel, host: store.host, id: store.selected, root, openUrl, action: sessionAction, onTerminal: () => showChat(false) });
-  chat.state(store.snapshot.views?.[store.selected]?.state);
+  store.chat = markRaw({ invoke, Channel, host: store.host, id: store.selected, root, openUrl, action: sessionAction, onTerminal: () => showChat(false) });
   updateInspector();
 }
 function rememberChat(on) {
@@ -1107,20 +1102,20 @@ function updateViewToggle() {
   // A terminal action, like Detach: shown while the terminal or chat is. Every
   // agent gets it: the core checks the pane and refuses chat when claude isn't running there.
   toggle.hidden = !session || store.showingPaneDetails ||
-    ($("terminal").hidden && !chat);
-  const label = chat ? "Terminal" : "Chat";
-  toggle.dataset.mode = chat ? "chat" : "terminal";
+    ($("terminal").hidden && !store.chat);
+  const label = store.chat ? "Terminal" : "Chat";
+  toggle.dataset.mode = store.chat ? "chat" : "terminal";
   toggle.setAttribute("aria-label", label);
   toggle.title = label;
   toggle.querySelector(".header-label").textContent = label;
-  toggle.querySelector("path").setAttribute("d", chat ? "M4 6l6 6-6 6m8 0h8" : "M6 4h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-5 4v-4a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z");
+  toggle.querySelector("path").setAttribute("d", store.chat ? "M4 6l6 6-6 6m8 0h8" : "M6 4h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-5 4v-4a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z");
 }
-$("view-toggle").onclick = () => showChat(!chat);
+$("view-toggle").onclick = () => showChat(!store.chat);
 
 function openPane({ justLaunched = false } = {}) {
   phoneNavigation++;
   if (store.switching) return;
-  if (chat) { rememberChat(false); closeChat(); }
+  if (store.chat) { rememberChat(false); closeChat(); }
   closePane();
   store.paneError = "";
   // getRandomValues is available even on WKWebView versions that do not
