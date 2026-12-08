@@ -54,7 +54,7 @@ import { reuseCheckTimings } from "./check-timings.js";
 import { copyFromTerminal, copyText } from "./clipboard.js";
 import { installInspectorCommands, installMacSessionCommands, sessionShortcutAllowed, workspaceMenuOpen } from "./mac-session-commands.js";
 import { installPilotMenu } from "./pilot-row-menu.js";
-import { bindPullRefresh, createRowMenu, installAndroidBack, installStatusBarTap, markPointerSelects, mountPhoneRowMenu } from "glass-controls";
+import { bindPullRefresh, createRowMenu, installAndroidBack, installStatusBarTap, markPointerSelects, markTouchInput, mountPhoneRowMenu } from "glass-controls";
 import { confirmInDialog } from "./pilot-confirmation.js";
 import { showAlert } from "./refusals.js";
 import { installSessionEdit } from "./session-edit.js";
@@ -548,13 +548,7 @@ applyAppearance();
 if (android) { installAndroidSelectSheets(); installAndroidBack("moomuxAndroidBack", { skip: sheet => sheet.id === "diff-sheet" }); }
 // A touch should not leave a focus ring behind (Android draws one on a tapped
 // picker or button); Tab on a hardware keyboard brings the rings back.
-if (ios || android) {
-  const root = document.documentElement;
-  root.classList.add("touch-input"); // Touch-first: no ring on a sheet that opens at launch.
-  addEventListener("pointerdown", e => root.classList.toggle("touch-input", e.pointerType !== "mouse"), true);
-  // Tab, not any key: on-screen keyboards send keydown while typing too.
-  addEventListener("keydown", e => { if (e.key === "Tab") root.classList.remove("touch-input"); }, true);
-}
+if (ios || android) markTouchInput();
 if ((ios || android) && window.visualViewport) {
   const viewport = window.visualViewport;
   const root = document.documentElement;

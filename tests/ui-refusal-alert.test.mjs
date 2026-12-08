@@ -96,16 +96,16 @@ for (const [platform, userAgent] of platforms) {
   });
 }
 
-test("a second refusal raised right after OK keeps its message when the first close event arrives", async t => {
+test("a second refusal raised right after OK keeps its message while the first alert closes", async t => {
   const { page } = await launch(t, "Windows", desktops[1][1]);
   await page.locator('#sessions .row[data-session-id="a"]').waitFor();
   const fold = page.locator(".list-disclosure", { hasText: "Demo" }).first();
   await fold.click();
   const alert = page.getByRole("alertdialog");
   await alert.getByText("Fixture refusal").waitFor();
-  // The native close event is queued; the second refusal reopens the dialog before it fires.
+  // OK and the second refusal run in one task: the closing first alert must not swallow the second.
   await page.evaluate(() => {
-    document.querySelector("dialog.refusal-alert button").click();
+    document.querySelector("[role=alertdialog] [data-pilot-confirm-accept]").click();
     document.querySelector(".list-disclosure").click();
   });
   await alert.getByText("Fixture refusal again").waitFor();

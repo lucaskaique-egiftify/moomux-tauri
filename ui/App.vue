@@ -25,7 +25,6 @@
 <SettingsSheet />
 <HiddenModelsSheet />
 <ProjectSheet />
-<MacAlert />
 <div id="phone-computer-menu" popover></div>
 <div id="computers-root"></div>
 <CreateSheet />
@@ -59,7 +58,6 @@ import PhoneSettings from "./components/PhoneSettings.vue";
 import SettingsSheet from "./components/SettingsSheet.vue";
 import HiddenModelsSheet from "./components/HiddenModelsSheet.vue";
 import ProjectSheet from "./components/ProjectSheet.vue";
-import MacAlert from "./components/MacAlert.vue";
 import DetailPane from "./components/DetailPane.vue";
 </script>
 
