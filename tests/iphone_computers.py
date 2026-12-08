@@ -8,6 +8,8 @@ port 45876). The app container should be empty or contain only these hosts.
 import argparse
 from contextlib import contextmanager
 import json
+import os
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -69,9 +71,43 @@ def fixture(host, name, scratch=SCRATCH, port=45876, *, legacy_attach=False, omi
                 process.terminate()
 
 
+_settled = set()
+
+
+def settle_first_launch(udid):
+    """Clear what a fresh simulator puts over the app at its first launch: the system's
+    notification prompt (simctl cannot grant that permission) and the What's New sheet, which
+    opens a couple of seconds after the first Watch and makes the page behind it inert. Returns
+    once the app's own controls have been reachable for a while, with neither one up."""
+    deadline = time.monotonic() + 60
+    ready_since = None
+    while time.monotonic() < deadline:
+        tree = subprocess.run(["axe", "describe-ui", "--agent", "--web", "--udid", udid],
+                              capture_output=True, text=True).stdout
+        if "Don’t Allow" in tree:
+            ready_since = None
+            subprocess.run(["axe", "tap", "--label", "Allow", "--udid", udid], check=True)
+        elif "|Done|" in tree:  # the What’s New sheet, in the page
+            ready_since = None
+            # Its Done button sits below the visible screen on this device, so drag the sheet down.
+            _, width, height, _ = json.loads(tree)["data"]["capture"]["screen"]
+            subprocess.run(["axe", "swipe", "--start-x", str(width // 2), "--start-y", str(round(height * 0.6)),
+                            "--end-x", str(width // 2), "--end-y", str(round(height * 0.99)),
+                            "--duration", "0.3", "--udid", udid], check=True, capture_output=True)
+        elif "|Tailnet hostname|" in tree or "|Choose computer|" in tree or "|Preserve scrollback" in tree:
+            ready_since = ready_since or time.monotonic()
+            if time.monotonic() - ready_since >= 5:
+                return
+        time.sleep(0.5)
+
+
 def launch(udid):
     subprocess.run(["xcrun", "simctl", "launch", "--terminate-running-process",
                     udid, "app.moomux.Moomux"], check=True)
+    # Only the first launch of a simulator shows them.
+    if udid not in _settled:
+        _settled.add(udid)
+        settle_first_launch(udid)
 
 
 class Phone:
@@ -79,10 +115,37 @@ class Phone:
         self.udid = udid
 
     def axe(self, *args):
-        return subprocess.check_output(["axe", *args, "--udid", self.udid], text=True, timeout=30)
+        # AXe's HID broker sometimes stops answering, and it keeps the output pipe open after a
+        # kill. Run AXe in its own process group, kill the group on a timeout, restart the broker
+        # and repeat the command once.
+        command = ["axe", *args, "--udid", self.udid]
+        for attempt in (1, 2):
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                       start_new_session=True)
+            try:
+                out, err = process.communicate(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
+                subprocess.run(["pkill", "-f", "axe hid-broker"])
+                if attempt == 2:
+                    raise
+                time.sleep(1)
+                continue
+            if process.returncode:
+                raise subprocess.CalledProcessError(process.returncode, command, out, err)
+            return out
 
     def tree(self):
-        return json.loads(self.axe("describe-ui", "--agent", "--web"))
+        for _ in range(3):
+            raw = self.axe("describe-ui", "--agent", "--web")
+            # The system's notification prompt can come up at any point of a fresh run: the first
+            # time the app asks. It covers the app, so allow it and look again.
+            if "Don’t Allow" not in raw:
+                break
+            subprocess.run(["axe", "tap", "--label", "Allow", "--udid", self.udid], check=True)
+            time.sleep(0.5)
+        return json.loads(raw)
 
     @staticmethod
     def controls(snapshot):
@@ -111,8 +174,19 @@ class Phone:
                 if label in refs:
                     return snapshot, label
             if time.monotonic() >= deadline:
-                raise AssertionError(f"Expected {labels}; available web controls: {list(refs)}")
+                shot = Path(".build/iphone-failure.png")
+                shot.parent.mkdir(exist_ok=True)
+                subprocess.run(["xcrun", "simctl", "io", self.udid, "screenshot", "--display=primary", shot],
+                               capture_output=True)
+                raise AssertionError(f"Expected {labels}; available web controls: {list(refs)} (screen: {shot})")
             time.sleep(0.15)
+
+    def drag_sheet_down(self, snapshot):
+        """Close a sheet by dragging its title down. On the iPhone Duo the status capsule covers a
+        sheet's Done button, so AXe cannot reach it."""
+        _, width, height, _ = snapshot["data"]["capture"]["screen"]
+        self.axe("swipe", "--start-x", str(width // 2), "--start-y", str(round(height * 0.11)),
+                 "--end-x", str(width // 2), "--end-y", str(round(height * 0.97)), "--duration", "0.3")
 
     def tap(self, label):
         snapshot, _ = self.wait_for(label)
@@ -163,8 +237,10 @@ def exercise(udid, first, second):
     first.watch(1)
     second.watch(0)
     attach(first, "alpha")
-    # The terminal screen hides the computer button; going back keeps the Attach open.
-    tap("‹ Sessions")
+    # The terminal screen hides the computer button, and going back closes the Attach. Details,
+    # from the terminal's More menu, keeps the Attach open and has the button.
+    tap("More")
+    tap("Details")
     tap("Choose computer")
     first.expect("Attach still live in picker", lambda lines: "attach-eof:0" not in lines)
     first.watch(1)

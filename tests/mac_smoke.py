@@ -1,6 +1,19 @@
 """Exercise the actual WKWebView, Rust client, and disposable echo pane.
 
+    cargo build -p moomux-tauri --features desktop-webdriver,ghostty-trial   # after npm run build
+    python3 tests/mac_smoke.py                 # xterm and native Ghostty against the demo core
+    python3 tests/mac_smoke.py --forms         # also the New session form
+    python3 tests/mac_smoke.py --manage        # row menu: rename, pin, archive
+    python3 tests/mac_smoke.py --keybar        # key bar bytes in the WKWebView
     python3 tests/mac_smoke.py --drop-capture  # Reopen a live terminal when Capture drops its reply.
+    python3 tests/mac_smoke.py --tmux | --real-core | --retention | --reconnect
+
+`ghostty-trial` adds the renderer switch the native part uses. Set MAC_SMOKE_BINARY to test another
+build. Each run uses a scratch HOME and resets the dev build's saved window frame. The native key goes
+through a CGEvent when the terminal may post events (Accessibility), and otherwise through a probe
+injected into the app (tests/mac_post_key.m). `--retention --ghostty` (window screenshots) and
+`--paint` (ScreenCaptureKit) need Screen Recording permission: without it they print SKIP and exit 77.
+`--remote HOST:PORT` runs against a real remote computer.
 """
 import base64
 import json

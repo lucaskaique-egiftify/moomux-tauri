@@ -85,6 +85,28 @@ Browser-test notes:
 - Headless Chrome reports `navigator.webdriver`, so the app skips the WebGL renderer and xterm.js
   draws with the DOM. A test that needs WebGL sets `window.moomuxTestWebgl = true` first.
 
+### Native end-to-end scripts
+
+The scripts in `tests/` drive the real app. Each starts from state it sets itself, so their order does
+not matter.
+
+- **Mac** (`tests/mac_*.py`). Build the debug app with the WebDriver plugin and, for the native Ghostty
+  renderer, the `ghostty-trial` feature (it adds the renderer switch the scripts use):
+  `cargo build -p moomux-tauri --features desktop-webdriver,ghostty-trial`. Each run uses a scratch
+  `HOME` and resets the one saved window-frame key of the dev build (`moomux-tauri` defaults domain).
+  Two checks need macOS permissions for the terminal you run them from: reading the native terminal
+  from a window screenshot (`mac_smoke.py --retention --ghostty`) needs Screen Recording, and the paint
+  benchmark (`--paint`) needs Screen Recording and Accessibility. Without them the script prints
+  `SKIP (needs a human)` and exits 77. Run those from a foreground terminal with the permissions granted
+  (System Settings > Privacy & Security).
+- **iPhone** (`tests/iphone_*.py`). Use a throwaway simulator (iOS 27.2 offers only "iPhone Duo", so
+  screenshots use `--display=primary`). Build the app with the iOS command in the README, then run
+  `tests/iphone_fresh.sh <udid>` before each script: it erases the simulator and installs the app. The
+  scripts allow the notification prompt and close What's New themselves. On the Duo the system's status
+  capsule covers a sheet's Done button and the details header's Actions… button, so the scripts close
+  sheets by dragging them down and use the buttons in the page body instead.
+- **Android** (`tests/android_*.py`). Use a throwaway emulator and pass its serial.
+
 ## Screenshots for UI changes
 
 Capture a screenshot of each affected platform for visible UI changes. Show the affected screen
