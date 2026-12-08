@@ -178,7 +178,18 @@ class Page:
         """Closes open dialogs, such as an alert, which make the pane inert, then clicks the
         session's row. Returns the visible pane's instance once it is attached."""
         self.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+        self.dismiss_alerts()
         self.js(f"document.querySelector('#sessions .row[data-session-id={json.dumps(session)}]').click()")
+        try:
+            return self._attached(session)
+        except AssertionError as error:
+            state = self.js("return JSON.stringify({current: document.querySelector('#sessions .row[aria-current=true]')?.dataset.sessionId,"
+                            " panes: [...document.querySelectorAll('.terminal-surface')].map(p => [p.dataset.instance, p.hasAttribute('inert')]),"
+                            " dialogs: [...document.querySelectorAll('dialog[open]')].map(d => d.id || d.className),"
+                            " inert: [...document.querySelectorAll('[inert]')].map(e => e.id || e.className).slice(0, 8)})")
+            raise AssertionError(f"{error}: {state}") from None
+
+    def _attached(self, session):
         return wait(f"session {session} attached", lambda: self.js(
             "const pane = document.querySelector('.terminal-surface:not([inert])');"
             f"return pane && document.querySelector('#sessions .row[aria-current=true]')?.dataset.sessionId === {json.dumps(session)}"
@@ -225,8 +236,16 @@ class Page:
             "using": "css selector", "value": ".terminal-surface:not([inert]) .xterm-helper-textarea"})
         self.command("POST", f"{self.prefix}/element/{next(iter(element.values()))}/value", {"text": text})
 
+    def dismiss_alerts(self):
+        """Presses OK on the shared alert (a Reka dialog, not a native <dialog>). Closing it any other
+        way leaves the terminal pane hidden, because the alert's own close hands the pane back."""
+        self.js("document.querySelectorAll('[role=dialog], [role=alertdialog]').forEach(d => "
+                "[...d.querySelectorAll('button')].find(b => b.textContent.trim() === 'OK')?.click())")
+        wait("the alerts closed", lambda: self.js(
+            "return !document.querySelector('[role=dialog], [role=alertdialog]')"), timeout=5)
+
     def alert_text(self):
-        return self.js("return [...document.querySelectorAll('dialog[open], .alert, [role=alert]')]"
+        return self.js("return [...document.querySelectorAll('dialog[open], .alert, [role=alert], [role=dialog], [role=alertdialog]')]"
                        ".map(e => e.textContent.trim()).filter(Boolean).join(' | ')")
 
 
