@@ -47,11 +47,10 @@ import FileSheet from "./components/FileSheet.vue";
 import SessionEditSheet from "./components/SessionEditSheet.vue";
 import OrganizeSheet from "./components/OrganizeSheet.vue";
 import FolderControls from "./components/FolderControls.vue";
-import { desktop, macDesktop, phoneClient, phoneListToolbar } from "./platform.js";
+import { desktop, phoneClient, phoneListToolbar } from "./platform.js";
 import DrawerGrabber from "./components/DrawerGrabber.vue";
 import ReleaseNotes from "./components/ReleaseNotes.vue";
 import SelectSheet from "./components/SelectSheet.vue";
-import { layout } from "./mac-toolbar.js";
 import MacToolbar from "./components/MacToolbar.vue";
 import Sidebar from "./components/Sidebar.vue";
 import MacNotesSheet from "./components/MacNotesSheet.vue";
@@ -62,8 +61,6 @@ import HiddenModelsSheet from "./components/HiddenModelsSheet.vue";
 import ProjectSheet from "./components/ProjectSheet.vue";
 import MacAlert from "./components/MacAlert.vue";
 import DetailPane from "./components/DetailPane.vue";
-// Native <template> elements hold inert markup in .content; v-html fills that, plain children would not.
-const aboutFrame = '<iframe title="Version and acknowledgements" sandbox src="about.html"></iframe>';
 </script>
 
 <style>

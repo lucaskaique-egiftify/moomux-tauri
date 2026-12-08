@@ -1,4 +1,4 @@
-# Advisories Scripts/audit.sh accepts for now. Each entry says why and when it goes.
+# Advisories tools/audit.sh accepts for now. Each entry says why and when it goes.
 [advisories]
 ignore = [
     # serde_json: the fix (1.0.157) was published 2026-12-07 and is under the 72-hour hold
