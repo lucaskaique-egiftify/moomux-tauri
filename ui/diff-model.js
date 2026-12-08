@@ -27,7 +27,7 @@ export function diffModel(result, { phoneList = false, changes = null } = {}) {
   if (!changes) model.summary = [headOnly ? "Uncommitted changes only" : base ? `Against ${base}` : "Comparison base unavailable",
     !headOnly && !local ? "Local classification unavailable" : "", !phoneList && result.truncated ? "truncated" : ""].filter(Boolean).join(" · ");
   const supplied = Array.isArray(result.hunkwork_files) && result.hunkwork_files.length > 0;
-  if (truncated && !patch) {
+  if (truncated && !patch && !supplied) {
     return Object.assign(model, { rawHidden: true, listing: [],
       truncation: "Too large to send — the first file alone is over the limit." });
   }
@@ -40,18 +40,22 @@ export function diffModel(result, { phoneList = false, changes = null } = {}) {
   // Numbered rows aren't windowed. For large complete replies keep the existing
   // raw view; for a verified truncated reply keep its list and use raw per-file text.
   const large = patch.split("\n", 3001).length > 3000;
+  const suppliedFiles = () => {
+    const originals = new Map(patchPaths(patch).map(file => [file.path, file.patch]));
+    return result.hunkwork_files.map(file => {
+      const original = originals.get(file.path);
+      return { ...file, addedFile: file.status === "added", currentPath: file.status === "removed" ? null : file.path,
+        similarity: file.status === "renamed" && original?.match(/^similarity index (\d+%)$/m)?.[1],
+        rawPatch: original ?? JSON.stringify(file) };
+    });
+  };
   let structured;
   if (truncated) {
-    structured = unifiedFiles(patch, { truncated: true })?.map(legacyFile);
+    // Parsed files without patch text (the desktop window shows these too): use them, and say the rest was left out.
+    structured = patch ? unifiedFiles(patch, { truncated: true })?.map(legacyFile) : suppliedFiles();
   } else if (!result.truncated && (!large || changes)) {
     if (supplied) {
-      const originals = new Map(patchPaths(patch).map(file => [file.path, file.patch]));
-      structured = result.hunkwork_files.map(file => {
-        const original = originals.get(file.path);
-        return { ...file, addedFile: file.status === "added", currentPath: file.status === "removed" ? null : file.path,
-          similarity: file.status === "renamed" && original?.match(/^similarity index (\d+%)$/m)?.[1],
-          rawPatch: original ?? JSON.stringify(file) };
-      });
+      structured = suppliedFiles();
     } else {
       structured = (changes && unifiedFiles(patch, { truncated: true }) || unifiedFiles(patch))?.map(legacyFile);
       if (changes && !structured) structured = patchPaths(patch).map(file =>
