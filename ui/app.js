@@ -53,7 +53,7 @@ import { reuseCheckTimings } from "./check-timings.js";
 import { copyFromTerminal, copyText } from "./clipboard.js";
 import { installInspectorCommands, installMacSessionCommands, sessionShortcutAllowed, workspaceMenuOpen } from "./mac-session-commands.js";
 import { installPilotMenu } from "./pilot-row-menu.js";
-import { createRowMenu, mountPhoneRowMenu } from "glass-controls";
+import { createRowMenu, markPointerSelects, mountPhoneRowMenu } from "glass-controls";
 import { confirmInDialog } from "./pilot-confirmation.js";
 import { showAlert } from "./refusals.js";
 import { installSessionEdit } from "./session-edit.js";
@@ -83,6 +83,8 @@ import { mountComputers } from "./screens/computers-entry.js";
 import { checkAppUpdate } from "./app-update.js";
 import { importSwiftSettings } from "./swift-import.js";
 
+// WebKit leaves a focus ring on a select picked with the mouse; style.css hides it while marked.
+markPointerSelects();
 const { invoke, Channel } = window.__TAURI__.core;
 const $ = id => document.getElementById(id);
 const notices = mountRecentMessages($("recent-messages-root"), () => store.pane, () => {
