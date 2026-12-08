@@ -2,6 +2,7 @@ import { nextTick } from "vue";
 import { store } from "./store.js";
 import "./mac-batch.css";
 import { copyText } from "./clipboard.js";
+import { hasTmux } from "./session-state.js";
 import { confirmInDialog } from "./pilot-confirmation.js";
 
 const cleanWorktree = "No changed files or unpushed commits";
@@ -14,7 +15,7 @@ const actions = {
 };
 const identity = s => JSON.stringify([s.id, s.project, s.created_at, s.worktree_path, s.tmux_session]);
 const phoneLabels = { File: "Folder", Park: "Kill tmux", Copy: "Copy Paths" };
-const live = state => ["working", "background", "needs-input", "done"].includes(state);
+const live = hasTmux;
 
 export function installSessionBatch({ list, state, call, notice, alert, hidePane, modeChanged, phone }) {
   // The bar and both dialogs render from `view` (SessionBatch.vue): the bar in the sidebar, the dialogs under <body>.

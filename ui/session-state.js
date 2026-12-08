@@ -5,6 +5,9 @@ const states = new Map([
   ["working", "working"], ["background", "background shell"], ["needs-input", "needs input"],
   ["parked", "parked"], ["done", "done"], ["unknown", "unknown"],
 ]);
+// A session with a tmux session is live in any state but parked, "unknown" (an agent the core
+// does not recognise) included. Killing it must work from every menu, as the phone's Manage sheet does.
+export const hasTmux = state => !!state && state !== "parked";
 export const knownState = value => states.has(value) ? value : "unknown";
 export const stateLabel = view => view?.label || states.get(knownState(view?.state));
 

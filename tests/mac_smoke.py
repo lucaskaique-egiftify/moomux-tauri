@@ -6,6 +6,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import subprocess
 import sys
@@ -28,56 +29,113 @@ def wait(description, check):
     raise RuntimeError(f"Timed out: {description}")
 
 
+def reset_window_frame():
+    """Forget the dev build's saved window frame, so an earlier run's size (--keybar leaves it at
+    580 wide, which forces the compact layout) cannot change this one.
+
+    An unbundled build saves it in the `moomux-tauri` defaults domain, not in the HOME the script
+    sets. This touches that one key of that one domain, never the installed app's `app.moomux.*`.
+    """
+    subprocess.run(["defaults", "delete", "moomux-tauri", "NSWindow Frame MoomuxPreviewMainWindow"],
+                   capture_output=True)
+
+
+def dismiss_whats_new(js):
+    """Mark the release notes seen and close the sheet if it already opened.
+
+    A scratch HOME has no saved "seen" version, so the What's New sheet opens by itself two seconds
+    after launch. It hides the native terminal and takes the keyboard focus.
+    """
+    js("""localStorage.setItem('WhatsNew.lastSeenVersion', '9999.0');
+        localStorage.setItem('WhatsNew.lastSeenCoreVersion', '9999.0');
+        document.querySelector('#mac-notes-sheet[open]')?.close(); return true""")
+
+
+class NeedsPermission(Exception):
+    """The run needs a macOS permission this terminal lacks. main() exits 77 (skipped) with the reason."""
+
+
+def press_key(pid, key_tool=None, image=None):
+    """Send one "a" to the app: a real CGEvent when this terminal may post events, else the
+    in-process probe that main() injects (tests/mac_post_key.m)."""
+    # Exit 2 means only the evidence screenshot failed (no Screen Recording permission).
+    command = [str(key_tool)] if key_tool else ["swift", "tests/mac_key.swift"]
+    code = subprocess.run([*command, str(pid), *([str(image)] if image else [])]).returncode
+    if code == 3:
+        os.kill(pid, signal.SIGUSR2)
+    else:
+        assert code in (0, 2), code
+
+
 def manage_sessions(js, trace):
     old = "Restore connection after sleep"
     name = "Renamed parked session"
 
+    # Row text carries state glyphs after the name, so match on the start.
     def row(label):
-        return f"[...document.querySelectorAll('#sessions .row')].find(r => r.textContent === {json.dumps(label)})"
+        return f"[...document.querySelectorAll('#sessions .row')].find(r => r.textContent.startsWith({json.dumps(label)}))"
 
-    def open_manage(label):
-        js(f"{row(label)}.click(); document.querySelector('#manage').click()")
-        assert js("return document.querySelector('#manage-sheet').open && document.querySelector('#manage-title').textContent") == label
+    def open_menu(label):
+        """Open the row's context menu, as a right click does."""
+        js(f"""const r = {row(label)}; const b = r.getBoundingClientRect();
+            r.dispatchEvent(new MouseEvent('contextmenu', {{bubbles: true, cancelable: true,
+                clientX: b.x + 10, clientY: b.y + 5}}))""")
+        assert js("return document.querySelector('.pilot-row-menu')?.getAttribute('aria-label')") == f"Actions for {label}"
 
-    def twice(selector):
-        js(f"const button = document.querySelector('{selector}'); button.click(); button.click()")
-        wait("management action completed", lambda: js("return !document.querySelector('#manage-sheet').open"))
+    def items():
+        return js("return [...document.querySelectorAll('.pilot-row-menu [role=menuitem]')].map(i => i.textContent)")
+
+    def twice(item):
+        """Click a menu item twice in one tick: the menu closes on the first, so exactly one runs."""
+        js(f"""const item = [...document.querySelectorAll('.pilot-row-menu [role=menuitem]')]
+            .find(i => i.textContent === {json.dumps(item)});
+            item.click(); item.click()""")
+        wait("menu closed", lambda: js("return !document.querySelector('.pilot-row-menu')"))
+
+    def pick(item):
+        open_menu(name)
+        assert item in items(), items()
+        twice(item)
 
     assert "watch:open" in trace.read_text()
-    open_manage(old)
-    js("document.querySelector('#edit-session').click()")
-    wait("edit loaded", lambda: js("return !document.querySelector('#save-session-edit').disabled"))
-    js(f"document.querySelector('#apple-session-fields [name=name]').value = {json.dumps(name)}")
-    twice("#save-session-edit")
+    open_menu(old)
+    twice("Edit Session…")
+    wait("edit loaded", lambda: js("return document.querySelector('#edit-session-sheet').open && !document.querySelector('#save-session-edit').disabled"))
+    js(f"""const field = document.querySelector('#apple-session-fields [name=name]');
+        field.value = {json.dumps(name)}; field.dispatchEvent(new Event('input', {{bubbles: true}}));
+        const save = document.querySelector('#save-session-edit'); save.click(); save.click()""")
+    wait("edit sheet closed", lambda: js("return !document.querySelector('#edit-session-sheet').open"))
     wait("renamed Watch row", lambda: js(f"return !!{row(name)} && !{row(old)}"))
-    open_manage(name)
-    assert js("return document.querySelector('#pin').textContent") == "Pin"
-    twice("#pin")
+    open_menu(name)
+    assert "Pin to Top" in items(), items()
+    twice("Pin to Top")
 
-    # The list has no pin badge. Reopen Manage from the row to read its
-    # latest Watch state; the mutation response does not update this label.
     def pinned():
-        open_manage(name)
-        if js("return document.querySelector('#pin').textContent") == "Unpin":
+        open_menu(name)
+        if "Unpin" in items():
+            js("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
             return True
-        js("document.querySelector('#manage-sheet [data-close]').click()")
+        js("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
         return False
 
     wait("pinned Watch selection", pinned)
-    assert js("return document.querySelector('#archive').textContent") == "Archive"
-    twice("#archive")
+    open_menu(name)
+    assert "Archive" in items(), items()
+    twice("Archive")
     wait("archived row hidden", lambda: js(f"return !{row(name)} && document.querySelectorAll('#sessions .row').length === 3"))
     js("document.querySelector('#archived').click()")
-    open_manage(name)
-    assert js("return document.querySelector('#archive').textContent") == "Unarchive"
-    twice("#archive")
+    wait("archived row listed", lambda: js(f"return !!{row(name)}"))
+    open_menu(name)
+    assert "Unarchive" in items(), items()
+    twice("Unarchive")
     js("document.querySelector('#archived').click()")
     wait("restored Watch row", lambda: js(f"return !!{row(name)} && document.querySelectorAll('#sessions .row').length === 4"))
-    open_manage(name)
-    assert js("return [document.querySelector('#pin').textContent, document.querySelector('#archive').textContent]") == ["Unpin", "Archive"]
+    open_menu(name)
+    assert "Unpin" in items() and "Archive" in items(), items()
+    js("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
 
     requests = [json.loads(line[4:]) for line in trace.read_text().splitlines() if line.startswith("rpc:")]
-    mutations = [(req["method"], req["args"]) for req in requests if req["method"] not in ("Watch", "Config", "Sessions")]
+    mutations = [(req["method"], req["args"]) for req in requests if req["method"] in ("RenameSession", "SetSessionPinned", "SetSessionArchived")]
     assert mutations == [
         ("RenameSession", {"id": "2", "name": name}),
         ("SetSessionPinned", {"id": "2", "on": True}),
@@ -105,6 +163,11 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
 
     # DOM rows, so the script can read terminal text; the setting persists in the app's WebKit storage.
     wait("app page", lambda: js("localStorage.setItem('xtermWebgl', 'false'); return true"))
+    dismiss_whats_new(js)
+    if "--keybar" not in sys.argv:
+        # The wide layout, whatever size the window opened at.
+        command("POST", prefix + "/window/rect", {"width": 1100, "height": 760})
+        wait("wide layout", lambda: js("return !matchMedia('(max-width:650px)').matches"))
 
     if remote:
         wait("computer controls", lambda: js("return !!document.querySelector('#computer')?.onclick"))
@@ -170,11 +233,22 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
         reconnect.interrupt()
         # Use the normal park command while the app still has a stale live
         # Watch snapshot, not a direct kill or a synthetic Capture response.
-        js("""document.querySelector('#manage').click();
-            const park = document.querySelector('#park');
-            if (park.textContent !== 'Kill tmux') throw Error('Expected live session');
-            park.click()""")
-        wait("parked tmux session", lambda: "trial" not in sessions())
+        js("""const r = [...document.querySelectorAll('#sessions .row')].find(r => r.textContent.startsWith('Terminal trial'));
+            const b = r.getBoundingClientRect();
+            r.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: b.x + 10, clientY: b.y + 5}))""")
+        wait("row menu", lambda: js("return !!document.querySelector('.pilot-row-menu [role=menuitem]')"))
+        assert js("""const item = [...document.querySelectorAll('.pilot-row-menu [role=menuitem]')].find(i => i.textContent === 'Kill tmux');
+            if (!item || item.getAttribute('aria-disabled') === 'true') return false;
+            item.click(); return true"""), js("""return [...document.querySelectorAll('.pilot-row-menu [role=menuitem]')]
+                .map(i => i.textContent + ':' + i.getAttribute('aria-disabled'))""")
+        # Kill tmux asks first.
+        wait("kill confirmation", lambda: js("return !!document.querySelector('.pilot-confirm')"))
+        js("""[...document.querySelectorAll('.pilot-confirm button')].find(b => b.textContent === 'Kill tmux').click()""")
+        try:
+            wait("parked tmux session", lambda: "trial" not in sessions())
+        except RuntimeError:
+            print(reconnect.methods, js("return [[...document.querySelectorAll('.pilot-confirm button')].map(b => b.outerHTML.slice(0, 250)), document.querySelector('#pane-error')?.textContent, document.querySelector('[role=alertdialog]')?.outerHTML.slice(0,800)]"))
+            raise
         parked = time.monotonic() - start
         assert parked < 2
         wait("retry fails closed", lambda: js("""return document.querySelector('#terminal').hidden &&
@@ -212,7 +286,13 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
             # A newly sized tmux client can initially expose blank cells.
             # Seed the fixture's colored screen before starting the clock.
             tmux(server, "send-keys", "-t", "trial", "a")
-            result = subprocess.check_output([tool, str(pid)], text=True, timeout=20)
+            run = subprocess.run([tool, str(pid)], text=True, timeout=20, capture_output=True)
+            if "declined TCC" in run.stderr:
+                raise NeedsPermission("The paint benchmark reads window frames with ScreenCaptureKit and types with "
+                                      "CGEvent. Run it from a terminal with Screen Recording and Accessibility permission.")
+            if run.returncode:
+                raise subprocess.CalledProcessError(run.returncode, run.args, run.stdout, run.stderr)
+            result = run.stdout
             block = list(map(float, result.splitlines()))
             assert len(block) == 32
             print(f"{renderer} block: median={statistics.median(block):.2f} ms p95={sorted(block)[30]:.2f} ms")
@@ -242,7 +322,7 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
             return tmux(server, "capture-pane", "-p", "-t", target, capture_output=True, text=True).stdout
         def check_key(target, output):
             before = screen(target).rstrip()
-            subprocess.run([key, str(pid), output], check=True)
+            press_key(pid, key, output)
             try:
                 wait(f"AppKit key in {target}", lambda: screen(target).rstrip() in (before + "a", before + "\na"))
             except RuntimeError:
@@ -254,7 +334,10 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
             return dict(line.split() for line in tmux(server, "list-clients", "-F", "#{session_name} #{client_pid}", capture_output=True, text=True).stdout.splitlines())
         def contents():
             if native:
-                subprocess.run([key, str(pid), image, "--capture-only"], check=True)
+                if subprocess.run([key, str(pid), image, "--capture-only"]).returncode == 2:
+                    raise NeedsPermission("Native Ghostty text is read from a window screenshot. Run this from a "
+                                          "terminal with Screen Recording permission (System Settings > Privacy & "
+                                          "Security > Screen & System Audio Recording).")
                 ocr = subprocess.run(["tesseract", image, "stdout"], capture_output=True, text=True, check=True)
                 return ocr.stdout
             return js("return document.querySelector('.terminal-surface:not([inert])')?.textContent ?? ''")
@@ -352,7 +435,7 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
         if "--benchmark" in sys.argv:
             wait("native terminal benchmark", lambda: trace.read_text().count("DSR payload=") == 4)
         # Send one real AppKit key to this app's pid, never the frontmost app.
-        subprocess.run(["swift", "tests/mac_key.swift", str(pid)], check=True)
+        press_key(pid)
         wait("Ghostty keyboard input on the same socket", lambda: "input:61" in trace.read_text())
         print("PASS Ghostty surface resize initiated attach; AppKit key reached core")
     if real and "--stream" not in sys.argv:
@@ -376,38 +459,39 @@ def smoke(port, pid, trace, real=False, server=None, reconnect=None, agent_log=N
     assert js("return document.querySelector('#terminal').hidden")
     if real:
         return
-    js("[...document.querySelectorAll('.row')].find(row => row.textContent === 'Restore connection after sleep').click()")
-    assert js("return document.querySelector('#attach').hidden && document.querySelector('#terminal').hidden")
-    js("document.querySelector('#manage').click()")
-    assert js("""return document.querySelector('#park').textContent === 'Start Session' &&
-        document.querySelector('#review').disabled && !document.querySelector('#changes').disabled""")
-    js("document.querySelector('#changes').click()")
-    wait("parked session diff", lambda: js("return document.querySelector('#diff-sheet').open"))
-    assert js("return document.querySelector('#diff-summary').textContent") == "Against main"
-    assert js("return document.querySelector('#patch').textContent") == (
-        "--- a/reconnect.txt\n+++ b/reconnect.txt\n@@ -1 +1 @@\n-offline\n+restored\n")
+    js("[...document.querySelectorAll('.row')].find(row => row.textContent.startsWith('Restore connection after sleep')).click()")
+    wait("parked session detail", lambda: js("return !document.querySelector('#desktop-changes-open').disabled"))
+    assert js("return document.querySelector('#terminal').hidden && document.querySelector('#inspector-review').disabled")
+    js("document.querySelector('#desktop-changes-open').click()")
+    wait("parked session diff", lambda: js("return document.querySelector('#desktop-changes').open"))
+    wait("parked session patch", lambda: js("return document.querySelector('#desktop-changes').textContent.includes('restored')"))
+    summary = js("return document.querySelector('#desktop-changes [data-basis]').textContent")
+    assert "against main" in summary, summary
+    changes = js("return document.querySelector('#desktop-changes').textContent")
+    assert "reconnect.txt" in changes and "offline" in changes and "restored" in changes, changes
     image = Path(".build/mac-review/parked-diff.png")
     image.parent.mkdir(parents=True, exist_ok=True)
     image.write_bytes(base64.b64decode(command("GET", prefix + "/screenshot")))
-    js("document.querySelector('#diff-sheet [data-close]').click()")
-    assert js("return !document.querySelector('#diff-sheet').open && document.querySelector('#terminal').hidden")
-    print("PASS parked session: Start Session available, Review disabled, Changes shows exact main patch, Close returns without a terminal")
-    js("const field = document.querySelector('#search'); field.value='archive search'; field.dispatchEvent(new Event('input'))")
-    assert js("return document.querySelectorAll('.row').length === 1")
+    js("document.querySelector('#desktop-changes [data-close]').click()")
+    assert js("return !document.querySelector('#desktop-changes').open && document.querySelector('#terminal').hidden")
+    print("PASS parked session: Review disabled, Changes shows the main comparison, Close returns without a terminal")
+    js("""const field = document.querySelector('#search'); field.value='archive search';
+        field.dispatchEvent(new Event('input', {bubbles: true}))""")
+    wait("search filters rows", lambda: js("return document.querySelectorAll('.row').length === 1"))
     print("PASS watch, live selection, binary terminal output, echoed input, detach, parked selection, archived search")
     if "--forms" in sys.argv:
         js("document.querySelector('#new').click()")
         wait("new session form", lambda: js("return document.querySelector('#create-sheet').open"))
-        js("""const f=document.querySelector('#create-form');
-          f.elements.Prompt.value='Keep this task'; f.elements.Prompt.dispatchEvent(new Event('input'));
-          f.elements.Name.value='refused'; f.requestSubmit()""")
+        # The form is a Vue v-model: a value counts only once its input event fires.
+        fill = """const f=document.querySelector('#create-form');
+          const fill=(name, value) => { f.elements[name].value=value; f.elements[name].dispatchEvent(new Event('input', {bubbles:true})); };"""
+        js(fill + """fill('Prompt', 'Keep this task'); fill('Name', 'refused'); f.requestSubmit()""")
         wait("refusal restores draft", lambda: js("""return document.querySelector('#create-sheet').open &&
           document.querySelector('#create-form .error').textContent.includes('Fixture refused') &&
           document.querySelector('[name=Prompt]').value==='Keep this task'"""))
         Path(".build/create.png").write_bytes(base64.b64decode(command("GET", prefix + "/screenshot")))
-        js("""const f=document.querySelector('#create-form');
-            f.elements.Name.value='Port smoke session'; f.requestSubmit();
-            const field=document.querySelector('#search'); field.value='Port smoke'; field.dispatchEvent(new Event('input'))""")
+        js(fill + """fill('Name', 'Port smoke session'); f.requestSubmit();
+            const field=document.querySelector('#search'); field.value='Port smoke'; field.dispatchEvent(new Event('input', {bubbles:true}))""")
         wait("created session on watch", lambda: js("return document.querySelector('.row')?.textContent === 'Port smoke session'"))
         assert js("return !localStorage.getItem('prompt:local')")
         print("PASS create refusal, retained draft, successful retry, new session in Watch, cleared draft")
@@ -419,25 +503,28 @@ def main():
     if "--remote" in sys.argv:
         if len(sys.argv) != 3 or sys.argv[1] != "--remote" or not sys.argv[2]:
             raise SystemExit("Usage: python3 tests/mac_smoke.py --remote HOST:PORT")
-        with tempfile.TemporaryDirectory(prefix="mmx-remote-") as directory:
+        with tempfile.TemporaryDirectory(prefix="mmx-remote-", ignore_cleanup_errors=True) as directory:
             home = Path(directory)
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
             env = dict(os.environ, HOME=directory, CFFIXED_USER_HOME=directory,
                        MOOMUX_SOCKET=str(home / "missing.sock"), TAURI_WEBDRIVER_PORT=str(port))
+            reset_window_frame()
             with subprocess.Popen([os.environ.get("MAC_SMOKE_BINARY", "target/debug/moomux-tauri")], env=env) as app:
                 try:
                     smoke(port, app.pid, None, remote=sys.argv[2])
                 finally:
                     app.terminate()
+                    app.wait()
+                    reset_window_frame()
         return
     manage = "--manage" in sys.argv
     if manage and sys.argv[1:] != ["--manage"]:
         raise SystemExit("--manage requires the disposable demo core; run it alone")
     scratch_parent = Path(".build/mac-manage") if manage else Path(".build/keybar-test") if "--keybar" in sys.argv else Path("/tmp")
     scratch_parent.mkdir(exist_ok=True, parents=True)
-    with tempfile.TemporaryDirectory(prefix="mmx-", dir=scratch_parent) as scratch, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix="mmx-", dir=scratch_parent, ignore_cleanup_errors=True) as scratch, ExitStack() as stack:
         if manage or "--keybar" in sys.argv:
             # sockaddr_un cannot hold a deep worktree's absolute path.
             scratch = os.path.relpath(scratch)
@@ -479,7 +566,11 @@ def main():
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
-            env = dict(os.environ, MOOMUX_SOCKET=sock, TAURI_WEBDRIVER_PORT=str(port))
+            probe = Path(scratch) / "post_key.dylib"
+            subprocess.run(["clang", "-dynamiclib", "-fobjc-arc", "-framework", "AppKit",
+                            "tests/mac_post_key.m", "-o", probe], check=True)
+            env = dict(os.environ, MOOMUX_SOCKET=sock, TAURI_WEBDRIVER_PORT=str(port),
+                       DYLD_INSERT_LIBRARIES=str(probe.resolve()))
             if real and "--stream" not in flags and reconnect is None:
                 env["TMUX_TMPDIR"] = scratch
                 env.pop("MOOMUX_STREAM_LOCAL", None)
@@ -489,8 +580,9 @@ def main():
                 # Demo sessions have no tmux target, so the app falls back to the core's
                 # stream by itself. This run is the check that the fallback works.
                 env.pop("MOOMUX_STREAM_LOCAL", None)
-            if manage or "--drop-capture" in flags:
-                env.update(HOME=str(Path(scratch).resolve()), CFFIXED_USER_HOME=str(Path(scratch).resolve()))
+            # A scratch HOME keeps the dev build's saved window frame and WebKit storage out of the run.
+            env.update(HOME=str(Path(scratch).resolve()), CFFIXED_USER_HOME=str(Path(scratch).resolve()))
+            reset_window_frame()
             app = subprocess.Popen([os.environ.get("MAC_SMOKE_BINARY", "target/debug/moomux-tauri")], env=env)
             try:
                 smoke(port, app.pid, trace, real, server if real else None, reconnect, agent_log)
@@ -510,6 +602,7 @@ def main():
             finally:
                 app.terminate()
                 app.wait()
+                reset_window_frame()
         finally:
             if not real:
                 core.terminate()
@@ -519,4 +612,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except NeedsPermission as reason:
+        print(f"SKIP (needs a human): {reason}")
+        sys.exit(77)

@@ -63,6 +63,7 @@ import ManageIcon from "./ManageIcon.vue";
 import DrawerGrabber from "./DrawerGrabber.vue";
 import { nextTick, onMounted, reactive, ref, shallowRef } from "vue";
 import { store } from "../store.js";
+import { hasTmux } from "../session-state.js";
 import { confirmInDialog } from "../pilot-confirmation.js";
 
 const f = store.forms;
@@ -325,7 +326,7 @@ async function commitAction({ method, id, identity }) {
   // The desktop row menu can act on an unselected session.
   const target = del || f.desktop ? f.sessionById(id) : f.reviewTarget(id);
   if (del && target?.protected) throw Error("This session is protected from deletion.");
-  if (!target || identity !== sessionIdentity(target) || (!del && !f.reviewLive(id))) {
+  if (!target || identity !== sessionIdentity(target) || (!del && !hasTmux(store.snapshot.views[id]?.state))) {
     throw Error("This session is no longer available for that action.");
   }
   mutating.value = true;
