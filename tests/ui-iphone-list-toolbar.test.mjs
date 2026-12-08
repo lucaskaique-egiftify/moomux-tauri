@@ -103,3 +103,29 @@ for (const [label, userAgent] of phoneUserAgents) {
     }), ["rgb(44, 44, 46)", "static", "auto", "none"]);
   });
 }
+
+test("iPhone list: an identical Watch snapshot does not re-render the list", async t => {
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ userAgent: "iPhone", viewport: { width: 402, height: 874 } });
+  await installDemoBrowser(page);
+  // A re-render restores the scroll offset, so count the writes to the list's scrollTop.
+  await page.addInitScript(() => {
+    window.scrollWrites = 0;
+    const own = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+    Object.defineProperty(Element.prototype, "scrollTop", { ...own, set(value) {
+      if (this.id === "sessions") window.scrollWrites++;
+      own.set.call(this, value);
+    } });
+  });
+  await gotoStoredApp(page);
+  await page.locator('#sessions [data-session-id="0"]').waitFor();
+  const writes = () => page.evaluate(() => window.scrollWrites);
+  const before = await writes();
+  await page.evaluate(() => window.__TAURI__.core.invoke("refresh_watch", {}));
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 200)));
+  assert.equal(await writes(), before, "the same snapshot leaves the list alone");
+  // Control: a real change does re-render, so the counter can fire.
+  await page.getByRole("searchbox").fill("Compare");
+  await page.waitForFunction(count => window.scrollWrites > count, before);
+});

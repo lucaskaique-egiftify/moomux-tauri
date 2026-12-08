@@ -185,7 +185,7 @@ const manualDetach = new Set(); // The Detach command only: leaving the session 
 // Delete stops tmux before it replies, so the pane's reconnect fails with "not live".
 // That failure is expected and must not raise an alert that blocks leaving the screen.
 let deletingSession = null;
-let listSignature, listRevision = 0;
+let listSignature, listKey, listRevision = 0;
 let projectEmoji = Object.create(null);
 
 const iosClient = ios && !desktop;
@@ -858,11 +858,20 @@ function draw() {
     listSignature = signature;
     listRevision++;
   }
+  // An identical snapshot must not re-render the list: a rebuilt row list rewrites layout and scroll offsets, which stops iOS momentum scrolling.
+  const lensDisabled = !folderFirstAvailable();
+  const key = JSON.stringify([signature, store.switching, lensDisabled]);
+  if (key === listKey && store.list) {
+    // Menus and batch selection read state beyond the rows (a pending move, say), so they still catch up.
+    store.listRendered?.();
+    return;
+  }
+  listKey = key;
   store.list = {
     revision: listRevision,
     groups, emoji: projectEmoji, folderFirst, wrap: phoneListToolbar && groups.length > 0,
     online: store.online, actionable: store.online && !store.switching, searching: !!query, pending: folds.pending,
-    lensDisabled: !folderFirstAvailable(), lensChecked: folderFirst, folderProjectsDisabled: phoneClient && !folderFirst,
+    lensDisabled, lensChecked: folderFirst, folderProjectsDisabled: phoneClient && !folderFirst,
   };
 }
 // SessionList.vue has rendered: the helpers that query its rows catch up.
