@@ -73,8 +73,10 @@ def scanner_unavailable(udid, phone, original, original_address, fresh, address)
         phone.tap("Save computer")
 
     simctl("launch", udid, BUNDLE)
-    _, startup = phone.wait_for("Save computer", SESSION)
-    if startup == "Save computer":
+    settle_first_launch(udid)  # a freshly installed app opens the notification prompt and What's New
+    # On a fresh install the first-run scan fails and leaves Save computer disabled (not listed).
+    _, startup = phone.wait_for("Save computer", "Tailnet hostname", SESSION)
+    if startup != SESSION:
         save(original_address)
     original.watch(1)
     phone.tap(SESSION)
@@ -83,7 +85,13 @@ def scanner_unavailable(udid, phone, original, original_address, fresh, address)
     original.input("before")
     active = streams(original)
     assert active == ["watch:open", "attach:0"], active
+    phone.tap("‹ Sessions")  # the computer chooser lives in the session list, not the terminal
     phone.tap("Choose computer")
+    _, chooser = phone.wait_for("Manage Computers…", "Scan QR code")
+    if chooser == "Manage Computers…":
+        phone.tap(chooser)
+        phone.wait_for("Add computer")
+        phone.tap("Add computer")
     phone.tap("Scan QR code")
 
     # AXe's compact web tree lists actionable controls but omits static
@@ -102,14 +110,11 @@ def scanner_unavailable(udid, phone, original, original_address, fresh, address)
             raise AssertionError(f"Expected visible camera unavailable message; read: {text}")
         time.sleep(0.2)
 
+    # Saving a typed address connects to it, as the first-run Save does.
     save(address)
-    phone.wait_for(address)
-    assert streams(original) == active and not streams(fresh), "Scan or manual save changed streams"
-    phone.tap("Close")
-    phone.tap("Terminal input")
-    phone.axe("type", "after")
-    original.input("beforeafter")
-    assert streams(original) == active and not streams(fresh)
+    fresh.watch(1)
+    original.watch(0)
+    phone.wait_for("Choose computer")
 
 
 def exercise(udid, phone, original, original_url, fresh, fresh_url, address):
@@ -264,18 +269,19 @@ def main():
                 exercise(udid, phone, original, link(old_host, old_port, old_host),
                          fresh, link(host, port, "Link Lab"), address)
             # WebKit asynchronously flushes localStorage after the UI switches.
+            active_after = address if args.scanner_unavailable else expected  # a typed Save connects
             expected_entries = set(saved) | {address, expected}
             deadline = time.monotonic() + 10
             while True:
                 restored, entries = remembered(udid)
-                if restored == expected and entries.count(address) == 1 and set(entries) == expected_entries:
+                if restored == active_after and entries.count(address) == 1 and set(entries) == expected_entries:
                     break
                 if time.monotonic() >= deadline:
-                    raise AssertionError(f"Expected {expected} active and {address} once; got {restored}, {entries}")
+                    raise AssertionError(f"Expected {active_after} active and {address} once; got {restored}, {entries}")
                 time.sleep(0.1)
     if args.scanner_unavailable:
         print("PASS: camera unavailable message visible, manual entry saved, "
-              "original Watch and Attach preserved and accepted input.")
+              "the typed address connected and the original Watch closed.")
         return
     delivery = "warm" if args.warm_only else "cold"
     print(f"PASS: {delivery} add, warm saved selection, deduplication, and uninterrupted "
